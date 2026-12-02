@@ -75,18 +75,22 @@ def get_claim_photo_search_bases():
     candidates = [
         "/photos/2026",
         "/photos",
+        "/app/claim_photos/2026",
+        "/app/claim_photos",
         "/data/9. 클레임 사진/2026",
         "/data/9. 클레임 사진",
+        r"X:\9. 클레임 사진\2026",
+        "/volume1/data/9. 클레임 사진/2026",
+        "/volume1/DATA/9. 클레임 사진/2026",
+        r"X:\11. VOC, CCM 자료 등\9. 클레임 사진\2026",
+        r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\9. 클레임 사진\2026",
         "/data/11. VOC, CCM 자료 등/9. 클레임 사진/2026",
         "/volume1/data/11. VOC, CCM 자료 등/9. 클레임 사진/2026",
         "/volume1/DATA/11. VOC, CCM 자료 등/9. 클레임 사진/2026",
-        r"X:\11. VOC, CCM 자료 등\9. 클레임 사진\2026",
-        r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\9. 클레임 사진\2026",
-        r"X:\9. 클레임 사진\2026",
         Path(__file__).resolve().parent.parent / "claim_photos" / "2026",
         Path(__file__).resolve().parent.parent / "claim_photos",
+        r"D:\VOC_SHARE\9. 클레임 사진\2026",
         r"D:\202611백업\DATA\9. 클레임 사진\2026",
-        "/volume1/data/9. 클레임 사진/2026",
     ]
     existing = []
     for c in candidates:
@@ -102,6 +106,40 @@ def get_claim_photo_search_bases():
         except Exception:
             pass
     return existing or [CLAIM_PHOTOS_BASE]
+
+
+def _normalize_week_folder_key(folder_name):
+    """폴더명('11월 5주차', '11월 5주(1126~1202)' 등)을 중복 제거용 표준 키('11월 5주')로 정규화"""
+    m = re.match(r"^(\d+)월\s*(\d+)주", str(folder_name or "").strip())
+    if m:
+        return f"{int(m.group(1))}월 {int(m.group(2))}주"
+    return str(folder_name or "").strip()
+
+
+def _is_canonical_dated_folder(folder_name):
+    return bool(re.match(r"^\d+월\s*\d+주차?\(\d{4}~\d{4}\)$", str(folder_name or "").strip()))
+
+
+def _match_week_folder(folder_name, wom="", s_date="", e_date="", week_key=""):
+    """
+    운영주차(목~수) 기준 폴더 매칭:
+    - '1월 1주'가 '11월 1주'에 오매칭되지 않도록 문자열 시작(^)과 경계 검증
+    - 날짜 범위(MMDD~MMDD) 또는 주차 키(2026-W48) 일치 허용
+    """
+    d = str(folder_name or "").strip()
+    if wom:
+        m = re.match(r"^(\d+)월\s*(\d+)주", str(wom).strip())
+        if m:
+            pat = rf"^{int(m.group(1))}월\s*{int(m.group(2))}주(?:차|\(|$|\s)"
+            if re.match(pat, d):
+                return True
+        elif d == wom or d.startswith(wom + "(") or d.startswith(wom + "차"):
+            return True
+    if s_date and e_date and (f"{s_date}~{e_date}" in d or (s_date in d and e_date in d)):
+        return True
+    if week_key and week_key in d:
+        return True
+    return False
 
 
 def get_claim_photo_sort_key(filename):
@@ -144,8 +182,11 @@ def find_claim_photo_folder(week_key, voc_data=None):
             e_date = target_w.get("week_end_date", "").replace("-", "")[4:]
 
             for d in dirs:
-                if (wom and wom in d) or (s_date and e_date and s_date in d and e_date in d) or (week_key and week_key in d):
+                if _match_week_folder(d, wom=wom, s_date=s_date, e_date=e_date, week_key=week_key):
                     matched_dirs.append(d)
+
+        # 표준 날짜 범위 폴더('11월 5주(1126~1202)') 우선 탐색
+        matched_dirs.sort(key=lambda x: (0 if _is_canonical_dated_folder(x) else 1, x))
 
         for d in matched_dirs:
             full_d = os.path.join(base, d)
@@ -162,7 +203,7 @@ def find_claim_photo_folder(week_key, voc_data=None):
 def get_all_claim_photos_for_period(period_key, voc_data=None):
     """
     주차, 월간, 분기, 연간 단위에 해당하는 모든 사진 파일 목록 및 실제 경로를 반환.
-    다중 후보 디렉토리를 전수 탐색하여 수집.
+    다중 후보 디렉토리를 전수 탐색하되, 동일 주차 내 동일 파일명 중복 노출을 차단.
     반환: list of (full_filepath, filename, folder_name)
     """
     if voc_data is None:
@@ -187,16 +228,9 @@ def get_all_claim_photos_for_period(period_key, voc_data=None):
             if not os.path.exists(base):
                 continue
             dirs = [d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d))]
+            dirs.sort(key=lambda x: (0 if _is_canonical_dated_folder(x) else 1, x))
             for d in dirs:
-                is_match = False
-                if wom and wom in d:
-                    is_match = True
-                elif s_date and e_date and (s_date in d and e_date in d):
-                    is_match = True
-                elif period_str in d:
-                    is_match = True
-
-                if is_match:
+                if _match_week_folder(d, wom=wom, s_date=s_date, e_date=e_date, week_key=period_str):
                     full_d = os.path.join(base, d)
                     files = [
                         f for f in os.listdir(full_d)
@@ -205,8 +239,9 @@ def get_all_claim_photos_for_period(period_key, voc_data=None):
                         and not f.endswith(".TMP")
                     ]
                     files.sort(key=get_claim_photo_sort_key)
+                    norm_wk = _normalize_week_folder_key(d)
                     for fn in files:
-                        key = (d, fn)
+                        key = (norm_wk, fn.lower())
                         if key not in seen_files:
                             seen_files.add(key)
                             collected.append((os.path.join(full_d, fn), fn, d))
@@ -223,7 +258,6 @@ def get_all_claim_photos_for_period(period_key, voc_data=None):
         # 1. 연간 단위
         if period_str in ["2026", "2025", "2027", "연간"] or (len(period_str) == 4 and period_str.isdigit()):
             target_folders = [d for d in dirs if ("주차" in d or "주(" in d)]
-            target_folders.sort()
 
         # 2. 분기 단위
         elif "-Q" in period_str or (len(period_str) == 2 and period_str.startswith("Q")):
@@ -231,7 +265,6 @@ def get_all_claim_photos_for_period(period_key, voc_data=None):
             q_map = {"1": [1, 2, 3], "2": [4, 5, 6], "3": [7, 8, 9], "4": [10, 11, 12]}
             for m in q_map.get(q_num, []):
                 m_flds = [d for d in dirs if re.match(rf"^{m}월\b", d)]
-                m_flds.sort()
                 target_folders.extend(m_flds)
 
         # 3. 월간 단위
@@ -258,13 +291,15 @@ def get_all_claim_photos_for_period(period_key, voc_data=None):
 
             if target_m_num is not None:
                 target_folders = [d for d in dirs if re.match(rf"^{target_m_num}월\b", d)]
-                target_folders.sort()
 
         # 4. 기타
         else:
             for d in dirs:
                 if period_str in d:
                     target_folders.append(d)
+
+        # 표준 날짜 범위 폴더를 먼저 처리하여 폴더명 표기를 깔끔하게 유지
+        target_folders.sort(key=lambda x: (0 if _is_canonical_dated_folder(x) else 1, x))
 
         for fld in target_folders:
             full_dir = os.path.join(base, fld)
@@ -277,8 +312,9 @@ def get_all_claim_photos_for_period(period_key, voc_data=None):
                 and not f.endswith(".TMP")
             ]
             files.sort(key=get_claim_photo_sort_key)
+            norm_wk = _normalize_week_folder_key(fld)
             for fn in files:
-                key = (fld, fn)
+                key = (norm_wk, fn.lower())
                 if key not in seen_files:
                     seen_files.add(key)
                     collected.append((os.path.join(full_dir, fn), fn, fld))

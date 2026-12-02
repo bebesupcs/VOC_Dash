@@ -29,8 +29,8 @@ def get_target_photos_dir():
         Path("/app/claim_photos"),
         Path("/data/9. 클레임 사진/2026"),
         Path("/data/9. 클레임 사진"),
-        Path(r"X:\11. VOC, CCM 자료 등\9. 클레임 사진\2026"),
         Path(r"X:\9. 클레임 사진\2026"),
+        Path(r"X:\11. VOC, CCM 자료 등\9. 클레임 사진\2026"),
         BASE_DIR / "claim_photos" / "2026",
     ]
     for c in candidates:
@@ -43,13 +43,23 @@ def get_target_photos_dir():
 
 def normalize_synced_photo_folders(target_dir):
     """
-    구글 드라이브에서 다운로드된 '2026년' 등의 중복 하위 폴더나 주차 폴더들을
-    대시보드가 인식할 수 있는 표준 주차 폴더로 복사/평탄화합니다.
+    구글 드라이브에서 다운로드된 '2026년' 등의 중복 하위 폴더나
+    날짜 범위 없는 중복 주차 폴더('11월 5주차' 등)를
+    표준 운영주차 폴더('11월 5주(1126~1202)')로 단일 통합합니다.
     """
     import shutil
     target_path = Path(target_dir)
     if not target_path.exists():
         return
+
+    img_exts = (".jpg", ".jpeg", ".png", ".webp")
+
+    def ensure_readable(p: Path):
+        if os.name != "nt":
+            try:
+                os.chmod(str(p), 0o755 if p.is_dir() else 0o644)
+            except Exception:
+                pass
 
     # 1. 2026년 등 중복 연도 폴더 내 주차 폴더 상위로 이동/복사
     for sub in list(target_path.iterdir()):
@@ -58,30 +68,54 @@ def normalize_synced_photo_folders(target_dir):
                 if week_dir.is_dir():
                     dest = target_path / week_dir.name
                     dest.mkdir(parents=True, exist_ok=True)
+                    ensure_readable(dest)
                     for img in week_dir.iterdir():
-                        if img.is_file() and img.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
-                            shutil.copy2(str(img), str(dest / img.name))
-            # 정리
+                        if img.is_file() and img.suffix.lower() in img_exts:
+                            out_f = dest / img.name
+                            if not out_f.exists():
+                                shutil.copy2(str(img), str(out_f))
+                            ensure_readable(out_f)
             try:
                 shutil.rmtree(str(sub), ignore_errors=True)
             except Exception:
                 pass
 
-    # 2. '11월 3주' 형태와 '11월 3주(1112~1118)' 형태 상호 동기화
+    # 2. 날짜 범위가 포함된 표준 폴더('M월 W주(MMDD~MMDD)') 매핑 구성
     week_dirs = [d for d in target_path.iterdir() if d.is_dir()]
+    canonical_by_key = {}
     for d in week_dirs:
-        m = re.match(r"^(\d+월\s*\d+주)", d.name)
+        m = re.match(r"^(\d+)월\s*(\d+)주차?\(\d{4}~\d{4}\)$", d.name.strip())
         if m:
-            clean_name = m.group(1).strip()
-            # 매칭되는 다른 형태의 폴더 찾기
-            for other in week_dirs:
-                if other != d and other.name.startswith(clean_name):
-                    # 파일 복사
-                    for img in d.iterdir():
-                        if img.is_file() and img.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
-                            target_file = other / img.name
-                            if not target_file.exists():
-                                shutil.copy2(str(img), str(target_file))
+            key = f"{int(m.group(1))}월 {int(m.group(2))}주"
+            canonical_by_key[key] = d
+
+    # 3. 날짜 범위 없는 중복 폴더('11월 5주차', '11월 5주' 등) -> 표준 폴더로 일원화 통합
+    for d in week_dirs:
+        if d in canonical_by_key.values():
+            continue
+        m = re.match(r"^(\d+)월\s*(\d+)주차?$", d.name.strip())
+        if not m:
+            continue
+        key = f"{int(m.group(1))}월 {int(m.group(2))}주"
+        canon = canonical_by_key.get(key)
+        if not canon or canon == d:
+            continue
+
+        all_ok = True
+        for img in list(d.iterdir()):
+            if img.is_file() and img.suffix.lower() in img_exts:
+                target_file = canon / img.name
+                try:
+                    if not target_file.exists():
+                        shutil.copy2(str(img), str(target_file))
+                    ensure_readable(target_file)
+                except Exception:
+                    all_ok = False
+        if all_ok:
+            try:
+                shutil.rmtree(str(d))
+            except Exception:
+                pass
 
 
 def sync_claim_photos_from_gdrive(quiet=True):
