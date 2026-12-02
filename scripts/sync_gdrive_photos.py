@@ -57,7 +57,7 @@ def normalize_synced_photo_folders(target_dir):
     def ensure_readable(p: Path):
         if os.name != "nt":
             try:
-                os.chmod(str(p), 0o755 if p.is_dir() else 0o644)
+                os.chmod(str(p), 0o777 if p.is_dir() else 0o666)
             except Exception:
                 pass
 
