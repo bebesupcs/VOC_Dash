@@ -221,122 +221,34 @@ function rawChats(period) {
 
 
 
-  // 1. 월간 모드: 달력 1일 00:00:00 ~ 말일 23:59:59 (인입일시 또는 접수일자 기준 전체 포함)
-
-
-
+  // 1. 월간 모드: 달력 1일 00:00:00 ~ 말일 23:59:59 (인입일시 단일 기준, 없을 시 접수일자 fallback)
   if (period.key && /^\d{4}-\d{2}$/.test(period.key)) {
-
-
-
     const mPrefix = period.key;
-
-
-
     return getAllChats().filter((c) => {
-
-
-
-      const t = c.time ? c.time.slice(0, 7) : "";
-
-
-
-      const d = c.date ? c.date.slice(0, 7) : "";
-
-
-
-      return t === mPrefix || d === mPrefix;
-
-
-
+      const ref = (c.time && String(c.time).length >= 7) ? String(c.time) : String(c.date || "");
+      return ref.slice(0, 7) === mPrefix;
     });
-
-
-
   }
 
-
-
-  // 2. 분기 모드: 해당 분기 3개 월 달력 일자 기준
-
-
-
+  // 2. 분기 모드: 해당 분기 3개 월 달력 일자 기준 (인입일시 단일 기준)
   if (period.key && /^\d{4}-Q[1-4]$/.test(period.key)) {
-
-
-
     const y = period.key.slice(0, 4);
-
-
-
     const q = parseInt(period.key.slice(6), 10);
-
-
-
     const startM = (q - 1) * 3 + 1;
-
-
-
     const months = [startM, startM + 1, startM + 2].map((m) => `${y}-${String(m).padStart(2, "0")}`);
-
-
-
     return getAllChats().filter((c) => {
-
-
-
-      const t = c.time ? c.time.slice(0, 7) : "";
-
-
-
-      const d = c.date ? c.date.slice(0, 7) : "";
-
-
-
-      return months.some((m) => t === m || d === m);
-
-
-
+      const ref = (c.time && String(c.time).length >= 7) ? String(c.time) : String(c.date || "");
+      return months.includes(ref.slice(0, 7));
     });
-
-
-
   }
 
-
-
-  // 3. 연간 모드: 해당 연도 전체 달력 일자 기준
-
-
-
+  // 3. 연간 모드: 해당 연도 전체 달력 일자 기준 (인입일시 단일 기준)
   if (period.key && /^\d{4}$/.test(period.key)) {
-
-
-
     const yPrefix = period.key;
-
-
-
     return getAllChats().filter((c) => {
-
-
-
-      const t = c.time ? c.time.slice(0, 4) : "";
-
-
-
-      const d = c.date ? c.date.slice(0, 4) : "";
-
-
-
-      return t === yPrefix || d === yPrefix;
-
-
-
+      const ref = (c.time && String(c.time).length >= 4) ? String(c.time) : String(c.date || "");
+      return ref.slice(0, 4) === yPrefix;
     });
-
-
-
   }
 
 

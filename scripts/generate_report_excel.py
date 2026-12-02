@@ -1135,14 +1135,16 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
         pk = str(p.get("key", ""))
         if is_week:
             return voc_data.get("CHATS_BY_WEEK", {}).get(pk, [])
+        def _inflow_ref(c):
+            return str(c.get("time") or c.get("managedAt") or c.get("date") or "")
         if "-" in pk and len(pk) == 7 and "W" not in pk and "-Q" not in pk:
-            return [c for c in all_chats_flat if (c.get("time") and str(c.get("time"))[:7] == pk) or (c.get("date") and str(c.get("date"))[:7] == pk)]
+            return [c for c in all_chats_flat if _inflow_ref(c)[:7] == pk]
         if "-Q" in pk:
             y, q = pk.split("-Q")
             qm = [f"{y}-{str((int(q)-1)*3 + i).zfill(2)}" for i in [1, 2, 3]]
-            return [c for c in all_chats_flat if any((c.get("time") and str(c.get("time"))[:7] == m) or (c.get("date") and str(c.get("date"))[:7] == m) for m in qm)]
+            return [c for c in all_chats_flat if _inflow_ref(c)[:7] in qm]
         if len(pk) == 4 and pk.isdigit():
-            return [c for c in all_chats_flat if (c.get("time") and str(c.get("time"))[:4] == pk) or (c.get("date") and str(c.get("date"))[:4] == pk)]
+            return [c for c in all_chats_flat if _inflow_ref(c)[:4] == pk]
         return []
         pk = str(p.get("key", ""))
         if is_week:
@@ -1191,18 +1193,15 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
         pk = str(p.get("key", ""))
         if is_week:
             return item.get("weekKey") == pk or item.get("week") == pk
-        t_str = str(item.get("time") or item.get("managedAt") or "")[:7]
-        d_str = str(item.get("date") or item.get("claimDate") or "")[:7]
+        ref_str = str(item.get("time") or item.get("managedAt") or item.get("date") or item.get("claimDate") or "")
         if "-" in pk and len(pk) == 7 and "W" not in pk and "-Q" not in pk:
-            return (t_str == pk) or (d_str == pk)
+            return ref_str[:7] == pk
         if "-Q" in pk:
             y, q = pk.split("-Q")
             qm = [f"{y}-{str((int(q)-1)*3 + i).zfill(2)}" for i in [1, 2, 3]]
-            return any((t_str == m) or (d_str == m) for m in qm)
+            return ref_str[:7] in qm
         if len(pk) == 4 and pk.isdigit():
-            y_t = t_str[:4]
-            y_d = d_str[:4]
-            return (y_t == pk) or (y_d == pk)
+            return ref_str[:4] == pk
         return False
         pk = str(p.get("key", ""))
         if is_week:
@@ -2499,7 +2498,8 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
     for r in raw_records:
         if not r.get("isComp", True):
             continue
-        r_year = str(r.get("year", year_str))
+        ref_str = str(r.get("time") or r.get("date") or "")
+        r_year = ref_str[:4] if (len(ref_str) >= 4 and ref_str[:4].isdigit()) else str(r.get("year", year_str))
         if r_year != str(year_str):
             continue
         m_str = str(r.get("reportMonth") or r.get("month", ""))
@@ -2558,10 +2558,11 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
     for r in raw_records:
         if r.get("isComp", True):
             continue
-        r_year = str(r.get("year", year_str))
+        ref_str = str(r.get("time") or r.get("date") or "")
+        r_year = ref_str[:4] if (len(ref_str) >= 4 and ref_str[:4].isdigit()) else str(r.get("year", year_str))
         if r_year != str(year_str):
             continue
-        m_str = str(r.get("month", ""))
+        m_str = str(r.get("reportMonth") or r.get("month", ""))
         m_match = re.search(r'(\d+)', m_str)
         if not m_match:
             continue
@@ -2592,7 +2593,9 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
     ws_comp_all.row_dimensions[cur_r].height = 24
     all_year_excluded = [
         r for r in raw_records
-        if not r.get("isComp", True) and str(r.get("year", year_str)) == str(year_str)
+        if not r.get("isComp", True) and (
+            (str(r.get("time") or r.get("date") or "")[:4] if len(str(r.get("time") or r.get("date") or "")) >= 4 else str(r.get("year", year_str))) == str(year_str)
+        )
     ]
     sec2_t = ws_comp_all.cell(
         row=cur_r, column=1,
