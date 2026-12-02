@@ -1888,7 +1888,7 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
     # 배송 코멘트
     d_comment = format_insight_text(
         insights.get("delivery") if insights else None,
-        "📌 [이슈 코멘트 & 액션 플랜] 운임비불만 및 파손반송 관련 물류 벤더사(풀필먼트 및 CJ) 오출고 재발 방지 및 택배 파손 맞교환 조치 완료."
+        "📌 [이슈 코멘트 & 액션 플랜] 저단가반송 및 파손반송 관련 물류 벤더사(풀필먼트 및 CJ) 오출고 재발 방지 및 택배 파손 맞교환 조치 완료."
     )
     ws_rep.merge_cells(start_row=row_idx, start_column=1, end_row=row_idx, end_column=6)
     apply_box(ws_rep, row_idx, 1, row_idx, 6, fill_zebra, border_thin)

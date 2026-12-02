@@ -56,6 +56,28 @@ def mask_phone(phone_str):
         return f"{p_clean[:3]}-****-{p_clean[-4:]}"
     return p
 
+FARE_SYNONYMS = {"저단가반송", "저단가", "운임비불만", "운임비", "운임불만"}
+
+
+def normalize_fare_label(val):
+    if not val:
+        return val
+    s = str(val).strip()
+    if s.replace(" ", "") in FARE_SYNONYMS:
+        return "저단가반송"
+    return s
+
+
+def normalize_fare_full_tag(full_tag):
+    if not full_tag:
+        return full_tag
+    parts = str(full_tag).split("/")
+    if parts and parts[-1].replace(" ", "") in FARE_SYNONYMS:
+        parts[-1] = "저단가반송"
+        return "/".join(parts)
+    return full_tag
+
+
 def get_risk(full_tag, tag_c="", tag_b=""):
     text = f"{full_tag} {tag_c} {tag_b}"
     for h in RISK_HIGH:
@@ -116,11 +138,11 @@ def extract_dashboard_data(db_path, out_dir):
 
     for r in tag_rows:
         t_id = str(r["channelId"])
-        full = r["full_tag"] or ""
+        full = normalize_fare_full_tag(r["full_tag"] or "")
         journey = r["journey"] or ""
         tag_a = r["tag_a"] or ""
         tag_b = r["tag_b"] or ""
-        tag_c = r["tag_c"] or ""
+        tag_c = normalize_fare_label(r["tag_c"] or "")
 
         if tag_a == "단순":
             nature = "문의"
@@ -351,10 +373,7 @@ def extract_dashboard_data(db_path, out_dir):
             continue
         w_key = matching_w["key"]
         v_type = "초저온" if r["vendor_type"] == "coldchain" else "풀필먼트"
-        c_type = r["claim_type"] or "기타"
-        c_clean = c_type.replace(" ", "")
-        if c_clean in ["저단가반송", "저단가", "운임비불만", "운임비", "운임불만"]:
-            c_type = "운임비 불만"
+        c_type = normalize_fare_label(r["claim_type"] or "기타")
         risk = "HIGH" if any(h in c_type for h in ["벌레", "이물질", "파손"]) else "LOW"
 
         raw_prod = (r["product_name"] or "").strip()
@@ -468,9 +487,10 @@ def extract_dashboard_data(db_path, out_dir):
         full_tag = r["full_tag"] or ""
         if str(full_tag).strip().lower() in ["nan", "none", "null", ""]:
             full_tag = "단순문의/기타/단순종결"
+        full_tag = normalize_fare_full_tag(full_tag)
         tag_a = r["tag_a"] or ""
         tag_b = r["tag_b"] or ""
-        tag_c = r["tag_c"] or ""
+        tag_c = normalize_fare_label(r["tag_c"] or "")
         journey = r["journey"] or ""
         if str(journey).strip().lower() in ["nan", "none", "null", ""]:
             journey = "기타"

@@ -72,7 +72,7 @@ def normalize_claim_type(raw_val):
     s = str(raw_val).strip()
     s_clean = s.replace(" ", "")
     if s_clean in ["저단가반송", "저단가", "운임비불만", "운임비", "운임불만"]:
-        return "운임비 불만"
+        return "저단가반송"
     return s
 
 def ingest_cj_file(conn, fpath):

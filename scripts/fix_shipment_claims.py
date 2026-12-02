@@ -17,14 +17,14 @@ cur.execute("DELETE FROM shipment_claims WHERE vendor_type = '풀필먼트'")
 deleted_cnt = cur.rowcount
 print(f"   Deleted {deleted_cnt} zombie rows.")
 
-print("2. Normalizing '저단가 반송' and '운임비불만' to '운임비 불만'...")
+print("2. Normalizing '운임비 불만' and '운임비불만' to '저단가반송'...")
 cur.execute("""
     UPDATE shipment_claims
-    SET claim_type = '운임비 불만'
-    WHERE claim_type IN ('저단가반송', '저단가 반송', '저단가', '운임비불만', '운임비 불만')
+    SET claim_type = '저단가반송'
+    WHERE claim_type IN ('저단가반송', '저단가 반송', '저단가', '운임비불만', '운임비 불만', '운임비', '운임불만')
 """)
 updated_cnt = cur.rowcount
-print(f"   Updated {updated_cnt} rows to '운임비 불만'.")
+print(f"   Updated {updated_cnt} rows to '저단가반송'.")
 
 conn.commit()
 
