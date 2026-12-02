@@ -327,9 +327,10 @@ def ingest_fulfillment_file(conn):
             continue
             
         w_start, w_end, w_key, wom, qtr = get_operational_week(dt)
-        order_no = str(row.get('주문번호') or '')
-        inv_no = str(row.get('원송장번호') or row.get('송장번호') or '')
-        ckey = f"FULFILL_{order_no}_{inv_no}_{d_str}" if (order_no or inv_no) else f"FULFILL_{d_str}_{cust_name}_{_}"
+        order_no = str(row.get('주문번호') or '').strip()
+        inv_no = str(row.get('원송장번호') or row.get('송장번호') or '').strip()
+        cust_name = str(row.get('받는사람명') or row.get('받는사람') or '').strip()
+        ckey = f"{dt.year}_{inv_no}" if inv_no else (f"FULFILL_{order_no}_{d_str}" if order_no else f"FULFILL_{d_str}_{cust_name}_{_}")
         raw_type = str(row.get('사고분류') or row.get('대분류') or '').strip()
         c_clean = raw_type.replace(" ", "")
         if c_clean in ["저단가반송", "저단가", "운임비불만", "운임비", "운임불만"]:
