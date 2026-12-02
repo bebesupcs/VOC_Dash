@@ -15,3 +15,7 @@ services:
     volumes:
       - "/volume1/DATA/11. VOC, CCM 자료 등/1. VOC 불만접수현황:/data"
       - "/volume1/DATA/9. 클레임 사진:/app/claim_photos"
+      - "/volume1/DATA/_개발소스_백업/최신소스/dashboard:/app/dashboard"
+      - "/volume1/DATA/_개발소스_백업/최신소스/scripts:/app/scripts"
+      - "/volume1/DATA/_개발소스_백업/최신소스/config:/app/config"
+      - "/volume1/DATA/_개발소스_백업/최신소스/templates:/app/templates"

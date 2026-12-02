@@ -66,12 +66,44 @@ def backup_source_to_nas(log_func=print):
 
         include_folders = ["dashboard", "scripts", "templates", "config", "tools", "docs"]
         include_files = ["Dockerfile", "docker-compose.yml", "requirements.txt", ".gitignore", "start_dashboard.bat", "start_dashboard_hidden.vbs"]
+        # NAS 웹 UI에서 직접 편집하는 운영 상태 파일 (NAS 쪽이 최신이면 덮어쓰지 않음)
+        protected_dash_files = {"compensation_overrides.json", "voc_cat_insights.json", "voc_memos.json", "public_url.txt"}
 
         for item_name in include_folders:
             src_f = LOCAL_SRC / item_name
             dst_f = NAS_CODE_MIRROR / item_name
             if src_f.exists():
-                shutil.copytree(src_f, dst_f, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "data.js*", "data.json*"))
+                if item_name == "dashboard":
+                    shutil.copytree(
+                        src_f,
+                        dst_f,
+                        dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns(
+                            "__pycache__", "*.pyc", "*.gz",
+                            "compensation_overrides.json", "voc_cat_insights.json", "voc_memos.json", "public_url.txt",
+                            "data.js*", "data.json*"
+                        )
+                    )
+                    # 운영 상태 파일: NAS에 없거나 로컬이 더 최신일 때만 복사
+                    for pf in protected_dash_files:
+                        sp = src_f / pf
+                        dp = dst_f / pf
+                        if sp.exists() and (not dp.exists() or sp.stat().st_mtime > dp.stat().st_mtime):
+                            shutil.copy2(sp, dp)
+                    # 대시보드 데이터 파일(data.json, data.js): 로컬이 최신이면 함께 반영
+                    for df in ("data.json", "data.js"):
+                        sp = src_f / df
+                        dp = dst_f / df
+                        if sp.exists() and (not dp.exists() or sp.stat().st_mtime > dp.stat().st_mtime):
+                            shutil.copy2(sp, dp)
+                    # 오래된 .gz 캐시 정리 (NAS 서버가 최신 파일로 자동 재생성)
+                    for gz_f in dst_f.glob("*.gz"):
+                        try:
+                            gz_f.unlink()
+                        except Exception:
+                            pass
+                else:
+                    shutil.copytree(src_f, dst_f, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.gz"))
 
         for f_name in include_files:
             src_file = LOCAL_SRC / f_name
