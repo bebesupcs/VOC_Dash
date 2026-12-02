@@ -1994,9 +1994,9 @@ function renderReportThreePillars(period, prev, buckets, pb, recent) {
             const authorTag = m.author ? `<span class="text-zinc-500 font-semibold mr-1.5">[${m.author}]</span>` : "";
             return `
             <div class="rounded-lg bg-white p-3 ring-1 ring-black/5 shadow-2xs text-xs">
-              <div class="flex items-center justify-between text-[11px] text-zinc-400 mb-1.5 pb-1 border-b border-black/5">
-                <span class="font-semibold text-zinc-700 bg-zinc-100 px-1.5 py-0.5 rounded">${m.snapshot?.filterLabel || m.tag || "전체"}</span>
-                <span class="tnum font-medium text-zinc-500">${m.at || ""}</span>
+              <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-400 mb-1.5 pb-1.5 border-b border-black/5">
+                <span class="inline-block font-semibold text-zinc-700 bg-zinc-100 px-2 py-0.5 rounded whitespace-nowrap shrink-0 leading-tight">${m.snapshot?.filterLabel || m.tag || "전체"}</span>
+                <span class="tnum font-medium text-zinc-500 whitespace-nowrap shrink-0">${m.at || ""}</span>
               </div>
               <p class="text-zinc-800 whitespace-pre-wrap leading-relaxed break-keep font-normal">${authorTag}${safeText}</p>
             </div>
