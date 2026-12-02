@@ -65,47 +65,69 @@ def load_voc_data():
     return _VOC_DATA_CACHE
 
 
-CLAIM_PHOTOS_BASE = r"X:\9. 클레임 사진\2026"
+CLAIM_PHOTOS_ROOTS = [
+    "/photos",
+    "/app/claim_photos",
+    "/data/9. 클레임 사진",
+    r"X:\9. 클레임 사진",
+    "/volume1/data/9. 클레임 사진",
+    "/volume1/DATA/9. 클레임 사진",
+    r"X:\11. VOC, CCM 자료 등\9. 클레임 사진",
+    r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\9. 클레임 사진",
+    "/data/11. VOC, CCM 자료 등/9. 클레임 사진",
+    "/volume1/data/11. VOC, CCM 자료 등/9. 클레임 사진",
+    "/volume1/DATA/11. VOC, CCM 자료 등/9. 클레임 사진",
+    Path(__file__).resolve().parent.parent / "claim_photos",
+    r"D:\VOC_SHARE\9. 클레임 사진",
+    r"D:\202611백업\DATA\9. 클레임 사진",
+]
+CLAIM_PHOTOS_BASE = rf"X:\9. 클레임 사진\{datetime.now().year}"
 THUMB_CACHE_DIR = Path(tempfile.gettempdir()) / "voc_photo_thumbs"
 THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def get_claim_photo_search_bases():
-    """클레임 사진이 위치할 수 있는 모든 표준 경로를 탐색하여 존재하는 디렉토리 목록을 반환"""
-    candidates = [
-        "/photos/2026",
-        "/photos",
-        "/app/claim_photos/2026",
-        "/app/claim_photos",
-        "/data/9. 클레임 사진/2026",
-        "/data/9. 클레임 사진",
-        r"X:\9. 클레임 사진\2026",
-        "/volume1/data/9. 클레임 사진/2026",
-        "/volume1/DATA/9. 클레임 사진/2026",
-        r"X:\11. VOC, CCM 자료 등\9. 클레임 사진\2026",
-        r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\9. 클레임 사진\2026",
-        "/data/11. VOC, CCM 자료 등/9. 클레임 사진/2026",
-        "/volume1/data/11. VOC, CCM 자료 등/9. 클레임 사진/2026",
-        "/volume1/DATA/11. VOC, CCM 자료 등/9. 클레임 사진/2026",
-        Path(__file__).resolve().parent.parent / "claim_photos" / "2026",
-        Path(__file__).resolve().parent.parent / "claim_photos",
-        r"D:\VOC_SHARE\9. 클레임 사진\2026",
-        r"D:\202611백업\DATA\9. 클레임 사진\2026",
-    ]
+def _extract_year_from_period(period_key):
+    m = re.match(r"^(202\d)\b", str(period_key or "").strip())
+    return m.group(1) if m else None
+
+
+def get_claim_photo_search_bases(target_year=None):
+    """
+    클레임 사진이 위치할 수 있는 모든 표준 경로를 연도별로 동적 탐색.
+    target_year가 지정되면 해당 연도(예: 2026, 2027) 폴더를 우선 탐색하고,
+    미지정 시 존재하는 모든 연도(최신 연도 우선) 폴더를 반환.
+    """
+    yr = str(target_year).strip() if target_year else None
     existing = []
-    for c in candidates:
+
+    for root in CLAIM_PHOTOS_ROOTS:
+        root_str = str(root)
         try:
-            p_str = str(c)
-            if os.path.exists(p_str) and p_str not in existing:
-                existing.append(p_str)
-                # 구글 드라이브 동기화 등으로 '2026년' 같은 연도 하위 폴더가 생긴 경우 자동 탐색
-                for sub in os.listdir(p_str):
-                    sub_p = os.path.join(p_str, sub)
-                    if os.path.isdir(sub_p) and re.match(r"^202\d(년)?$", sub) and sub_p not in existing:
-                        existing.append(sub_p)
+            if not os.path.exists(root_str):
+                continue
+            if yr:
+                cand_yr = os.path.join(root_str, yr)
+                if os.path.exists(cand_yr) and cand_yr not in existing:
+                    existing.append(cand_yr)
+                    for sub in os.listdir(cand_yr):
+                        sub_p = os.path.join(cand_yr, sub)
+                        if os.path.isdir(sub_p) and re.match(rf"^{yr}(년)?$", sub) and sub_p not in existing:
+                            existing.append(sub_p)
+            else:
+                year_subs = sorted(
+                    [s for s in os.listdir(root_str) if os.path.isdir(os.path.join(root_str, s)) and re.match(r"^202\d$", s)],
+                    reverse=True,
+                )
+                for ys in year_subs:
+                    cand_yr = os.path.join(root_str, ys)
+                    if cand_yr not in existing:
+                        existing.append(cand_yr)
+                if root_str not in existing:
+                    existing.append(root_str)
         except Exception:
             pass
-    return existing or [CLAIM_PHOTOS_BASE]
+
+    return existing or [rf"X:\9. 클레임 사진\{yr or datetime.now().year}"]
 
 
 def _normalize_week_folder_key(folder_name):
@@ -167,7 +189,8 @@ def find_claim_photo_folder(week_key, voc_data=None):
     weeks = voc_data.get("WEEKS", [])
     target_w = next((w for w in weeks if w.get("key") == week_key), None)
 
-    bases = get_claim_photo_search_bases()
+    target_year = _extract_year_from_period(week_key)
+    bases = get_claim_photo_search_bases(target_year=target_year)
     fallback_folder = None
 
     for base in bases:
@@ -212,8 +235,9 @@ def get_all_claim_photos_for_period(period_key, voc_data=None):
     weeks = voc_data.get("WEEKS", [])
     months = voc_data.get("MONTHS", [])
     period_str = str(period_key).strip() if period_key else ""
+    target_year = _extract_year_from_period(period_str)
 
-    bases = get_claim_photo_search_bases()
+    bases = get_claim_photo_search_bases(target_year=target_year)
     collected = []
     seen_files = set()
 
@@ -331,16 +355,22 @@ def get_claim_photos_for_period(period_key):
     photos = []
     folders_set = []
 
+    target_year = _extract_year_from_period(period_key)
     for full_path, fn, fld in items:
         if fld not in folders_set:
             folders_set.append(fld)
         label = os.path.splitext(fn)[0]
+        # full_path의 상위 연도 폴더명(2026, 2027 등) 추출하여 연도별 URL 충돌 방지
+        parent_yr = os.path.basename(os.path.dirname(os.path.dirname(full_path)))
+        yr_param = parent_yr if re.match(r"^202\d$", parent_yr) else (target_year or "")
+        yr_qs = f"&year={quote(yr_param)}" if yr_param else ""
         photos.append({
             "filename": fn,
             "folder": fld,
+            "year": yr_param,
             "label": label,
-            "thumb_url": f"/api/claim_photos/image?folder={quote(fld)}&file={quote(fn)}&thumb=1",
-            "url": f"/api/claim_photos/image?folder={quote(fld)}&file={quote(fn)}"
+            "thumb_url": f"/api/claim_photos/image?folder={quote(fld)}&file={quote(fn)}{yr_qs}&thumb=1",
+            "url": f"/api/claim_photos/image?folder={quote(fld)}&file={quote(fn)}{yr_qs}"
         })
 
     return {
@@ -356,14 +386,14 @@ def get_claim_photos_for_week(week_key):
     return get_claim_photos_for_period(week_key)
 
 
-def read_claim_photo_bytes(folder_name, file_name, is_thumb=False):
+def read_claim_photo_bytes(folder_name, file_name, is_thumb=False, target_year=None):
     if not folder_name or not file_name:
         return None, None
     safe_folder = os.path.basename(folder_name)
     safe_file = os.path.basename(file_name)
 
     full_path = None
-    for base in get_claim_photo_search_bases():
+    for base in get_claim_photo_search_bases(target_year=target_year):
         cand = os.path.join(base, safe_folder, safe_file)
         if os.path.exists(cand):
             full_path = cand
@@ -375,7 +405,7 @@ def read_claim_photo_bytes(folder_name, file_name, is_thumb=False):
     if is_thumb and PILImage is not None:
         try:
             mtime = int(os.path.getmtime(full_path))
-            cache_key = hashlib.md5(f"{safe_folder}_{safe_file}".encode("utf-8")).hexdigest()
+            cache_key = hashlib.md5(f"{target_year or ''}_{safe_folder}_{safe_file}".encode("utf-8")).hexdigest()
             cache_file = THUMB_CACHE_DIR / f"{cache_key}_{mtime}.jpg"
             if cache_file.exists():
                 with open(cache_file, "rb") as cf:

@@ -176,13 +176,13 @@ def extract_dashboard_data(db_path, out_dir):
 
     print(f"✓ 태그 마스터 {len(parsed_tags)}건 로드 완료")
 
-    # 2. 주차 (WEEKS) 목록 추출 (2025 ~ 2026)
+    # 2. 주차 (WEEKS) 목록 추출 (2025년 이후 전체 연도 자동 확장)
     cur.execute("""
         SELECT DISTINCT
             year, month, week, week_num, week_of_month,
             week_start_date, week_end_date
         FROM fact_voc
-        WHERE year IN (2025, 2026) AND week_start_date IS NOT NULL AND week_start_date != ''
+        WHERE CAST(year AS INTEGER) >= 2025 AND week_start_date IS NOT NULL AND week_start_date != ''
         ORDER BY week_start_date ASC
     """)
     week_rows = cur.fetchall()
@@ -213,7 +213,7 @@ def extract_dashboard_data(db_path, out_dir):
             "quarter": f"{(s_dt.month - 1) // 3 + 1}분기"
         })
 
-    print(f"✓ 운영주차 {len(weeks)}개 주차 정의 완료 (2025 ~ 2026 전체)")
+    print(f"✓ 운영주차 {len(weeks)}개 주차 정의 완료 (2025년~전체 자동 확장)")
 
     # 월간 메타 구성 (MONTHS)
     months_map = {}
@@ -267,7 +267,7 @@ def extract_dashboard_data(db_path, out_dir):
     cur.execute("""
         SELECT week_start_date, SUM(board_count) as total_board
         FROM board_daily_counts
-        WHERE year IN (2025, 2026, '2025', '2026')
+        WHERE CAST(year AS INTEGER) >= 2025
           AND mall_name NOT IN ('전체합계', '합계')
           AND mall_name NOT LIKE '%합계%'
         GROUP BY week_start_date
@@ -282,7 +282,7 @@ def extract_dashboard_data(db_path, out_dir):
     cur.execute("""
         SELECT week_start_date, mall_name, SUM(board_count) as mall_total
         FROM board_daily_counts
-        WHERE year IN (2025, 2026, '2025', '2026')
+        WHERE CAST(year AS INTEGER) >= 2025
           AND mall_name IS NOT NULL AND mall_name != ''
           AND mall_name NOT IN ('전체합계', '합계')
           AND mall_name NOT LIKE '%합계%'
@@ -368,7 +368,7 @@ def extract_dashboard_data(db_path, out_dir):
             product_name, claim_text, action_text, order_no, original_invoice_no, damaged_qty,
             claim_date, order_date, inbound_date
         FROM shipment_claims
-        WHERE claim_year IN (2025, 2026, '2025', '2026') AND claim_type IS NOT NULL AND claim_type != '확인요청'
+        WHERE CAST(claim_year AS INTEGER) >= 2025 AND claim_type IS NOT NULL AND claim_type != '확인요청'
     """)
     shipment_rows = cur.fetchall()
 
@@ -473,7 +473,7 @@ def extract_dashboard_data(db_path, out_dir):
             f.order_no, f.shipment_type, f.invoice_no
         FROM fact_voc f
         LEFT JOIN tag_master tm ON f.full_tag = tm.full_tag
-        WHERE f.year IN (2025, 2026)
+        WHERE CAST(f.year AS INTEGER) >= 2025
           AND (f.customer_name NOT LIKE '%홍길동%' AND (f.description IS NULL OR f.description NOT LIKE '%테스트건%'))
         ORDER BY f.managedAt ASC
     """)
@@ -762,7 +762,7 @@ def extract_dashboard_data(db_path, out_dir):
         LEFT JOIN userchat u ON s.user_chat_id = u.id
         LEFT JOIN manager m ON COALESCE(NULLIF(s.assignee_id, ''), NULLIF(u.assigneeId, '')) = CAST(m.id AS TEXT)
         LEFT JOIN userchat_description d ON s.user_chat_id = d.id
-        WHERE s.year IN (2025, 2026)
+        WHERE CAST(s.year AS INTEGER) >= 2025
         ORDER BY s.started_at DESC
     """)
     cti_rows = cur.fetchall()
@@ -891,7 +891,7 @@ def extract_dashboard_data(db_path, out_dir):
     cur.execute("""
         SELECT 
             u.id,
-            COALESCE(u.__schema_year, SUBSTR(u.report_date, 1, 4), '2026') as year,
+            COALESCE(NULLIF(u.__schema_year, ''), SUBSTR(u.report_date, 1, 4), strftime('%Y', 'now')) as year,
             u.quarter,
             u.month,
             u.week,
@@ -921,7 +921,7 @@ def extract_dashboard_data(db_path, out_dir):
         LEFT JOIN tag_master tm ON u.tags = tm.full_tag
         LEFT JOIN userchat_description d ON u.id = d.id
         LEFT JOIN manager m ON REPLACE(CAST(u.assigneeId AS TEXT), '.0', '') = CAST(m.id AS TEXT)
-        WHERE (u.__schema_year = '2026' OR u.report_date >= '2026-01-01' OR u.__source_file LIKE '%26년%')
+        WHERE (CAST(COALESCE(NULLIF(u.__schema_year, ''), SUBSTR(u.report_date, 1, 4), '0') AS INTEGER) >= 2026 OR u.report_date >= '2026-01-01')
           AND COALESCE(tm.journey, u.journey) = '제품사용'
           AND COALESCE(u.tag_c, '') != '재통화'
           AND (u.name NOT LIKE '%홍길동%' AND (u.description IS NULL OR u.description NOT LIKE '%테스트건%'))
@@ -957,13 +957,14 @@ def extract_dashboard_data(db_path, out_dir):
         # 2. 월간: 1일 ~ 말일 (캘린더 월)
         # 3. 분기: 1분기(1~3월), 2분기(4~6월), 3분기(7~9월), 4분기(10~12월)
         src_file = str(r['__source_file'] or '')
-        file_year = '2026'
-        if '25년' in src_file or '2025' in src_file:
-            file_year = '2025'
-        elif '26년' in src_file or '2026' in src_file:
-            file_year = '2026'
+        m_full_y = re.search(r'(202\d)', src_file)
+        m_short_y = re.search(r'(\d{2})년', src_file)
+        if m_full_y:
+            file_year = m_full_y.group(1)
+        elif m_short_y:
+            file_year = f"20{m_short_y.group(1)}"
         else:
-            file_year = str(r['year'] or (rd[:4] if rd else '2026')).replace('년', '').strip()
+            file_year = str(r['year'] or (rd[:4] if rd else str(datetime.now().year))).replace('년', '').strip()
 
         if dt_target:
             y = str(dt_target.year)

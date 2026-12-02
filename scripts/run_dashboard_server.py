@@ -168,8 +168,9 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
             query_params = parse_qs(urlparse(self.path).query)
             folder = unquote(query_params.get("folder", [""])[0])
             file_name = unquote(query_params.get("file", [""])[0])
+            target_year = query_params.get("year", [None])[0]
             is_thumb = query_params.get("thumb", ["0"])[0] in ("1", "true", "True")
-            self.handle_claim_photo_file(folder, file_name, is_thumb=is_thumb)
+            self.handle_claim_photo_file(folder, file_name, is_thumb=is_thumb, target_year=target_year)
             return
         elif clean_path == "/api/compensation_overrides":
             self.handle_get_compensation_overrides()
@@ -636,13 +637,13 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(json.dumps({"error": str(e), "photos": []}, ensure_ascii=False).encode("utf-8"))
 
-    def handle_claim_photo_file(self, folder, file_name, is_thumb=False):
+    def handle_claim_photo_file(self, folder, file_name, is_thumb=False, target_year=None):
         try:
             sys.path.append(str(Path(__file__).resolve().parent))
             import importlib
             import generate_report_excel
             importlib.reload(generate_report_excel)
-            img_bytes, mime = generate_report_excel.read_claim_photo_bytes(folder, file_name, is_thumb=is_thumb)
+            img_bytes, mime = generate_report_excel.read_claim_photo_bytes(folder, file_name, is_thumb=is_thumb, target_year=target_year)
             if not img_bytes:
                 self.send_error(404, "Photo Not Found")
                 return

@@ -27,9 +27,10 @@ SHEET_ID = "175Sv85WFWRww9CHpG7HapYHsCq_3yKRx594lCiXAiXI"
 SHEET_GID = "2031984485"
 CSV_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=csv&gid={SHEET_GID}"
 
-NAS_BOARD_FILE = Path(r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\26년\raw\게시판 데이터 원본\게시판_통합운영.xlsx")
-BACKUP_BOARD_FILE = Path(r"D:\VOC_SHARE\11. VOC, CCM 자료 등\1. VOC 불만접수현황\26년\raw\게시판 데이터 원본\게시판_통합운영.xlsx")
-CONTAINER_BOARD_FILE = Path(r"/data/26년/raw/게시판 데이터 원본/게시판_통합운영.xlsx")
+CURRENT_YY_DIR = f"{datetime.date.today().year % 100:02d}년"
+NAS_BOARD_FILE = Path(rf"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\{CURRENT_YY_DIR}\raw\게시판 데이터 원본\게시판_통합운영.xlsx")
+BACKUP_BOARD_FILE = Path(rf"D:\VOC_SHARE\11. VOC, CCM 자료 등\1. VOC 불만접수현황\{CURRENT_YY_DIR}\raw\게시판 데이터 원본\게시판_통합운영.xlsx")
+CONTAINER_BOARD_FILE = Path(rf"/data/{CURRENT_YY_DIR}/raw/게시판 데이터 원본/게시판_통합운영.xlsx")
 
 
 def norm_dt(v):

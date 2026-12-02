@@ -1,12 +1,13 @@
 """
-구글 드라이브 클레임 사진 자동 동기화 모듈
+구글 드라이브 클레임 사진 자동 동기화 모듈 (전 연도 자동 분기 지원: 2026, 2027, ...)
 - Google Drive 폴더: https://drive.google.com/drive/folders/1KwBoSMdPf7OEeesMG92bN_WrazLf1UUM
-- 로컬 대상 디렉토리: d:/dev/VOC리포트/claim_photos/2026
+- 로컬/NAS 대상 루트: X:/9. 클레임 사진/<YYYY> (또는 /app/claim_photos/<YYYY>)
 """
 
 import os
 import sys
 import re
+from datetime import datetime
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -21,24 +22,29 @@ GDRIVE_URL = f"https://drive.google.com/drive/folders/{GDRIVE_FOLDER_ID}"
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-def get_target_photos_dir():
+def get_photos_root_dir():
+    """연도별 하위 폴더(2026, 2027, ...)를 포함하는 클레임 사진 마스터 루트 디렉토리 반환"""
     candidates = [
-        Path("/photos/2026"),
         Path("/photos"),
-        Path("/app/claim_photos/2026"),
         Path("/app/claim_photos"),
-        Path("/data/9. 클레임 사진/2026"),
         Path("/data/9. 클레임 사진"),
-        Path(r"X:\9. 클레임 사진\2026"),
-        Path(r"X:\11. VOC, CCM 자료 등\9. 클레임 사진\2026"),
-        BASE_DIR / "claim_photos" / "2026",
+        Path(r"X:\9. 클레임 사진"),
+        Path(r"X:\11. VOC, CCM 자료 등\9. 클레임 사진"),
+        BASE_DIR / "claim_photos",
     ]
     for c in candidates:
         if c.exists():
             return c
-    fallback = BASE_DIR / "claim_photos" / "2026"
+    fallback = BASE_DIR / "claim_photos"
     fallback.mkdir(parents=True, exist_ok=True)
     return fallback
+
+
+def get_target_photos_dir(year=None):
+    yr = str(year or datetime.now().year)
+    target = get_photos_root_dir() / yr
+    target.mkdir(parents=True, exist_ok=True)
+    return target
 
 
 def normalize_synced_photo_folders(target_dir):
@@ -138,25 +144,33 @@ def sync_claim_photos_from_gdrive(quiet=True):
 
     import urllib.request
 
-    target_dir = get_target_photos_dir()
+    root_dir = get_photos_root_dir()
+    current_year = str(datetime.now().year)
+
+    def normalize_all_year_dirs():
+        if not root_dir.exists():
+            return
+        for ydir in list(root_dir.iterdir()):
+            if ydir.is_dir() and re.match(r"^202\d$", ydir.name):
+                try:
+                    normalize_synced_photo_folders(ydir)
+                except Exception as ne:
+                    print(f"[GDrive Sync] {ydir.name} 폴더 정규화 알림: {ne}")
 
     def count_local_images():
         cnt = 0
-        for root, dirs, files in os.walk(target_dir):
+        for root, dirs, files in os.walk(root_dir):
             for f in files:
                 if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
                     cnt += 1
         return cnt
 
-    print(f"[GDrive Sync] 구글 드라이브 폴더({GDRIVE_FOLDER_ID}) ➔ {target_dir} 동기화 시작...")
+    print(f"[GDrive Sync] 구글 드라이브 폴더({GDRIVE_FOLDER_ID}) ➔ {root_dir} (전 연도 자동 분기) 동기화 시작...")
 
-    # 0차: 기존 중복 폴더 먼저 정규화/통합 (컨테이너 권한으로 즉시 정리)
-    try:
-        normalize_synced_photo_folders(target_dir)
-    except Exception as ne:
-        print(f"[GDrive Sync] 사전 폴더 정규화 알림: {ne}")
+    # 0차: 기존 연도별 중복 폴더 먼저 정규화/통합 (컨테이너 권한으로 즉시 정리)
+    normalize_all_year_dirs()
 
-    # 1차 시도: skip_download=True로 목록만 빠르게 조회 후 미보유 이미지만 증분 다운로드
+    # 1차 시도: skip_download=True로 목록만 빠르게 조회 후 연도별 미보유 이미지만 증분 다운로드
     downloaded_new = 0
     try:
         items = gdown.download_folder(url=GDRIVE_URL, skip_download=True, quiet=True)
@@ -166,15 +180,22 @@ def sync_claim_photos_from_gdrive(quiet=True):
             fpath = getattr(item, 'path', '')
             if fname.lower().endswith((".jpg", ".jpeg", ".png", ".webp")) and fid:
                 rel_p = Path(fpath) if fpath else Path(fname)
-                # '2026년/11월 5주(1126~1202)/a.jpg' -> '11월 5주(1126~1202)/a.jpg'
+                # '2026년/11월 5주(1126~1202)/a.jpg' -> year='2026', sub=['11월 5주(1126~1202)', 'a.jpg']
+                # '2027년/1월 1주(1231~0106)/b.jpg' -> year='2027', sub=['1월 1주(1231~0106)', 'b.jpg']
                 parts = list(rel_p.parts)
-                if parts and re.match(r"^202\d(년)?$", parts[0]):
-                    parts = parts[1:]
-                out_p = Path(target_dir).joinpath(*parts) if parts else Path(target_dir) / fname
+                target_year = current_year
+                if parts:
+                    ym = re.match(r"^(202\d)(년)?$", parts[0])
+                    if ym:
+                        target_year = ym.group(1)
+                        parts = parts[1:]
+                year_dir = root_dir / target_year
+                out_p = year_dir.joinpath(*parts) if parts else year_dir / fname
                 if not out_p.exists():
                     out_p.parent.mkdir(parents=True, exist_ok=True)
                     if os.name != "nt":
                         try:
+                            os.chmod(str(year_dir), 0o777)
                             os.chmod(str(out_p.parent), 0o777)
                         except Exception:
                             pass
@@ -199,18 +220,15 @@ def sync_claim_photos_from_gdrive(quiet=True):
         try:
             gdown.download_folder(
                 url=GDRIVE_URL,
-                output=str(target_dir),
+                output=str(get_target_photos_dir(current_year)),
                 quiet=quiet,
                 use_cookies=False
             )
         except Exception as e:
             print(f"[GDrive Sync] 일괄 다운로드 알림: {str(e)[:80]}...")
 
-    # 폴더 평탄화 및 대시보드 호환 정규화
-    try:
-        normalize_synced_photo_folders(target_dir)
-    except Exception as ne:
-        print(f"[GDrive Sync] 폴더 정규화 알림: {ne}")
+    # 전 연도 폴더 평탄화 및 대시보드 호환 정규화
+    normalize_all_year_dirs()
 
     total_imgs = count_local_images()
     print(f"[GDrive Sync] [OK] 총 {total_imgs}개 클레임 사진 동기화 완료 (신규 {downloaded_new}건).")

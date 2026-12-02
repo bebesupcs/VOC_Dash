@@ -151,26 +151,34 @@ def run_full_backup_sync():
         t_db1 = target / "11. VOC, CCM 자료 등" / "1. VOC 불만접수현황" / "db" / "channeltalk_voc.db"
         safe_sync_db(live_db, t_db1)
 
-        # 2. 클레임 사진 증분 동기화
-        photo_targets = [
-            target / "11. VOC, CCM 자료 등" / "9. 클레임 사진" / "2026",
-            target / "9. 클레임 사진" / "2026"
-        ]
+        # 2. 클레임 사진 전 연도(2025, 2026, 2027...) 증분 동기화
+        import re as _re
         img_exts = {".jpg", ".jpeg", ".png", ".webp"}
-        src_photos = NAS_PHOTOS_1 if NAS_PHOTOS_1.exists() else NAS_PHOTOS_2
+        nas_photos_root = Path(r"X:\9. 클레임 사진")
+        if not nas_photos_root.exists():
+            nas_photos_root = Path(r"X:\11. VOC, CCM 자료 등\9. 클레임 사진")
+        if nas_photos_root.exists():
+            year_dirs = sorted([d for d in nas_photos_root.iterdir() if d.is_dir() and _re.match(r"^202\d$", d.name)])
+            for ydir in year_dirs:
+                photo_targets = [
+                    target / "11. VOC, CCM 자료 등" / "9. 클레임 사진" / ydir.name,
+                    target / "9. 클레임 사진" / ydir.name
+                ]
+                for pt in photo_targets:
+                    c, s = sync_directory_incremental(ydir, pt, extensions=img_exts)
+                    if c > 0:
+                        log(f"  [사진 동기화({ydir.name})] {pt} : {c}개 신규 복제 (기존 {s}개 유지)")
 
-        for pt in photo_targets:
-            c, s = sync_directory_incremental(src_photos, pt, extensions=img_exts)
-            if c > 0:
-                log(f"  [사진 동기화] {pt} : {c}개 신규 복제 (기존 {s}개 유지)")
-
-        # 3. 배송/게시판/채널톡 raw 엑셀 증분 동기화
-        raw_src = NAS_BASE / "26년" / "raw"
-        raw_dest = target / "11. VOC, CCM 자료 등" / "1. VOC 불만접수현황" / "26년" / "raw"
-        if raw_src.exists():
-            c_raw, s_raw = sync_directory_incremental(raw_src, raw_dest, extensions={".xlsx", ".xls", ".csv"})
-            if c_raw > 0:
-                log(f"  [26년 RAW 엑셀 동기화] {c_raw}개 파일 신규 복제 (기존 {s_raw}개 유지)")
+        # 3. 배송/게시판/채널톡 전 연도(25년, 26년, 27년...) raw 엑셀 증분 동기화
+        if NAS_BASE.exists():
+            yy_dirs = sorted([d for d in NAS_BASE.iterdir() if d.is_dir() and _re.match(r"^\d{2}년$", d.name)])
+            for yyd in yy_dirs:
+                raw_src = yyd / "raw"
+                raw_dest = target / "11. VOC, CCM 자료 등" / "1. VOC 불만접수현황" / yyd.name / "raw"
+                if raw_src.exists():
+                    c_raw, s_raw = sync_directory_incremental(raw_src, raw_dest, extensions={".xlsx", ".xls", ".csv"})
+                    if c_raw > 0:
+                        log(f"  [{yyd.name} RAW 엑셀 동기화] {c_raw}개 파일 신규 복제 (기존 {s_raw}개 유지)")
 
     total_sec = time.time() - t0
     log("=" * 60)
