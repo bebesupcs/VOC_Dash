@@ -150,41 +150,61 @@ def sync_claim_photos_from_gdrive(quiet=True):
 
     print(f"[GDrive Sync] 구글 드라이브 폴더({GDRIVE_FOLDER_ID}) ➔ {target_dir} 동기화 시작...")
 
-    # 1차 시도: gdown.download_folder
+    # 0차: 기존 중복 폴더 먼저 정규화/통합 (컨테이너 권한으로 즉시 정리)
     try:
-        gdown.download_folder(
-            url=GDRIVE_URL,
-            output=str(target_dir),
-            quiet=quiet,
-            use_cookies=False
-        )
-    except Exception as e:
-        err_msg = str(e)
-        print(f"[GDrive Sync] 폴더 일괄 다운로드 중 알림({err_msg[:80]}...). 개별 파일 모드로 계속 진행합니다.")
-        # 2차 시도: skip_download로 파일 목록을 추출한 후 이미지 파일만 개별 다운로드
-        try:
-            items = gdown.download_folder(url=GDRIVE_URL, skip_download=True, quiet=True)
-            for item in items:
-                fname = getattr(item, 'name', '') or os.path.basename(getattr(item, 'path', ''))
-                fid = getattr(item, 'id', '')
-                fpath = getattr(item, 'path', '')
-                if fname.lower().endswith((".jpg", ".jpeg", ".png", ".webp")) and fid:
-                    rel_p = fpath if fpath else fname
-                    out_p = Path(target_dir) / rel_p
-                    if not out_p.exists():
-                        out_p.parent.mkdir(parents=True, exist_ok=True)
+        normalize_synced_photo_folders(target_dir)
+    except Exception as ne:
+        print(f"[GDrive Sync] 사전 폴더 정규화 알림: {ne}")
+
+    # 1차 시도: skip_download=True로 목록만 빠르게 조회 후 미보유 이미지만 증분 다운로드
+    downloaded_new = 0
+    try:
+        items = gdown.download_folder(url=GDRIVE_URL, skip_download=True, quiet=True)
+        for item in items:
+            fname = getattr(item, 'name', '') or os.path.basename(getattr(item, 'path', ''))
+            fid = getattr(item, 'id', '')
+            fpath = getattr(item, 'path', '')
+            if fname.lower().endswith((".jpg", ".jpeg", ".png", ".webp")) and fid:
+                rel_p = Path(fpath) if fpath else Path(fname)
+                # '2026년/11월 5주(1126~1202)/a.jpg' -> '11월 5주(1126~1202)/a.jpg'
+                parts = list(rel_p.parts)
+                if parts and re.match(r"^202\d(년)?$", parts[0]):
+                    parts = parts[1:]
+                out_p = Path(target_dir).joinpath(*parts) if parts else Path(target_dir) / fname
+                if not out_p.exists():
+                    out_p.parent.mkdir(parents=True, exist_ok=True)
+                    if os.name != "nt":
                         try:
-                            direct_url = f"https://drive.google.com/uc?id={fid}"
-                            req = urllib.request.Request(direct_url, headers={"User-Agent": "Mozilla/5.0"})
-                            with urllib.request.urlopen(req, timeout=15) as resp:
-                                content = resp.read()
-                                if len(content) > 1000:
-                                    with open(str(out_p), "wb") as fp:
-                                        fp.write(content)
+                            os.chmod(str(out_p.parent), 0o777)
                         except Exception:
                             pass
-        except Exception as list_e:
-            print(f"[GDrive Sync] 개별 파일 목록 조회 실패: {list_e}")
+                    try:
+                        direct_url = f"https://drive.google.com/uc?id={fid}"
+                        req = urllib.request.Request(direct_url, headers={"User-Agent": "Mozilla/5.0"})
+                        with urllib.request.urlopen(req, timeout=20) as resp:
+                            content = resp.read()
+                            if len(content) > 1000:
+                                with open(str(out_p), "wb") as fp:
+                                    fp.write(content)
+                                if os.name != "nt":
+                                    try:
+                                        os.chmod(str(out_p), 0o666)
+                                    except Exception:
+                                        pass
+                                downloaded_new += 1
+                    except Exception:
+                        pass
+    except Exception as list_e:
+        print(f"[GDrive Sync] 증분 목록 조회 실패({list_e}), gdown 일괄 모드로 전환합니다.")
+        try:
+            gdown.download_folder(
+                url=GDRIVE_URL,
+                output=str(target_dir),
+                quiet=quiet,
+                use_cookies=False
+            )
+        except Exception as e:
+            print(f"[GDrive Sync] 일괄 다운로드 알림: {str(e)[:80]}...")
 
     # 폴더 평탄화 및 대시보드 호환 정규화
     try:
@@ -193,8 +213,8 @@ def sync_claim_photos_from_gdrive(quiet=True):
         print(f"[GDrive Sync] 폴더 정규화 알림: {ne}")
 
     total_imgs = count_local_images()
-    print(f"[GDrive Sync] [OK] 총 {total_imgs}개 클레임 사진 동기화 완료.")
-    return True, f"동기화 성공 (총 {total_imgs}개 사진 보유)"
+    print(f"[GDrive Sync] [OK] 총 {total_imgs}개 클레임 사진 동기화 완료 (신규 {downloaded_new}건).")
+    return True, f"동기화 성공 (총 {total_imgs}개 사진 보유, 신규 {downloaded_new}건)"
 
 
 if __name__ == "__main__":
