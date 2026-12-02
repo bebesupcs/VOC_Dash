@@ -2527,6 +2527,27 @@ function renderReport() {
   if (typeof applyUserRolePermissions === "function") {
     applyUserRolePermissions(window.getCurrentUser());
   }
+  requestAnimationFrame(() => {
+    if (typeof updateReportPrintAutoFitZoom === "function") updateReportPrintAutoFitZoom();
+  });
+}
+
+function updateReportPrintAutoFitZoom() {
+  const art = document.querySelector("#reportView article");
+  if (!art || art.offsetParent === null) return;
+  const w = Math.max(art.offsetWidth || 1024, 1024);
+  let h = (art.scrollHeight || 1200) - 44; // 인쇄 시 article 상하 패딩 축소분(64px -> 20px) 반영
+  if (!reportRiskSectionEnabled) {
+    const riskSec = document.getElementById("reportRiskSection");
+    if (riskSec && riskSec.offsetHeight) {
+      h -= (riskSec.offsetHeight + 24);
+    }
+  }
+  // A4 세로 인쇄 가능 영역 (margin 4mm 6mm -> 약 748x1092px, 안전 여백 적용 742x1072px)
+  const scaleX = 742 / w;
+  const scaleY = 1072 / Math.max(h, 1);
+  const z = Math.max(0.45, Math.min(scaleX, scaleY, 0.725));
+  document.documentElement.style.setProperty("--print-zoom", z.toFixed(4));
 }
 
 async function exportReportPdf() {
@@ -10894,7 +10915,15 @@ function init() {
   }
 
   const repPrintBtn = document.getElementById("reportPrint");
-  if (repPrintBtn) repPrintBtn.addEventListener("click", () => window.print());
+  if (repPrintBtn) {
+    repPrintBtn.addEventListener("click", () => {
+      updateReportPrintAutoFitZoom();
+      window.print();
+    });
+  }
+  window.addEventListener("beforeprint", () => {
+    updateReportPrintAutoFitZoom();
+  });
   const repPdfBtn = document.getElementById("reportExportPdf");
   if (repPdfBtn) repPdfBtn.addEventListener("click", exportReportPdf);
   const repExcelBtn = document.getElementById("reportExportExcel");

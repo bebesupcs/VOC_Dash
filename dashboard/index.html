@@ -284,7 +284,7 @@
 
 
   /* ============================================================
-     [PDF / 인쇄 전용 스타일: 웹 화면 100% 동일 미려한 벡터 PDF 렌더링 (1-Page Executive Fit)]
+     [PDF / 인쇄 전용 스타일: 웹 화면 100% 동일 1-Page 자동맞춤 순수 벡터 PDF]
      ============================================================ */
   @media print {
     @page {
@@ -293,21 +293,30 @@
     }
     html, body {
       background: #fff !important;
-      font-size: 11px !important;
-      line-height: 1.35 !important;
+      margin: 0 !important;
+      padding: 0 !important;
       width: 100% !important;
       height: auto !important;
       overflow: visible !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
-    aside, #appSidebar, #dashboardView, #qualityView, #deliveryView, #serviceView, #channelView, #compensationView, #reportPrint, #reportExportExcel, #reportExportPdf, .is-print-hidden, main > p.text-center, #authLoginPage, header, #periodControls, #openSidebarBtn, #mobileActiveTabBadge {
+    aside, #appSidebar, #dashboardView, #qualityView, #deliveryView, #serviceView, #channelView, #compensationView,
+    #reportActionButtons, #reportPrint, #reportExportExcel, #reportExportPdf,
+    .is-print-hidden, .pillar-comment-form, .delete-comment-btn, .add-comment-btn, .group\/tip,
+    main > p.text-center, #authLoginPage, header, #periodControls, #openSidebarBtn, #mobileActiveTabBadge, #toastContainer {
       display: none !important;
+    }
+    #dashboardApp {
+      display: block !important;
+      min-height: 0 !important;
+      height: auto !important;
     }
     main {
       padding: 0 !important;
       margin: 0 !important;
       width: 100% !important;
+      max-width: none !important;
     }
     #reportView {
       display: block !important;
@@ -315,146 +324,21 @@
       margin: 0 !important;
       padding: 0 !important;
     }
+    /* 웹 화면 1024px 원본 레이아웃 100% 그대로 유지 + JS 동적 zoom으로 A4 단 1페이지 완벽 자동맞춤 */
     #reportView article {
       box-shadow: none !important;
+      --tw-ring-shadow: 0 0 #0000 !important;
       border: none !important;
-      max-width: 100% !important;
-      width: 100% !important;
-      padding: 0 !important;
+      width: 1024px !important;
+      max-width: 1024px !important;
+      min-width: 1024px !important;
+      padding: 10px 14px !important;
       margin: 0 auto !important;
-      zoom: 1 !important; /* zoom 제거: 캔버스 잘림 및 글자 찌그러짐 원천 차단 */
+      zoom: var(--print-zoom, 0.72) !important;
     }
-    /* 여백 및 컴팩트 마진 */
-    #reportView section {
-      margin-top: 8px !important;
-      break-inside: avoid !important;
-      page-break-inside: avoid !important;
-    }
-    #reportView h2 {
-      font-size: 16px !important;
-      margin-bottom: 3px !important;
-    }
-    #reportView h3 {
-      font-size: 12px !important;
-      margin-bottom: 4px !important;
-    }
-    /* 1. VOC 요약 (4개 카드) */
-    #reportKpi {
-      display: grid !important;
-      grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-      gap: 8px !important;
-      margin-top: 4px !important;
-    }
-    #reportKpi > div {
-      padding: 7px 9px !important;
-    }
-    #reportKpi .text-2xl {
-      font-size: 20px !important;
-      line-height: 1.15 !important;
-    }
-    #reportKpi p:last-child {
-      font-size: 9px !important;
-      white-space: nowrap !important;
-      letter-spacing: -0.2px !important;
-    }
-    /* 2. 채널별 추이 차트: 우측 끝 잘림 없이 100% 온전한 너비 확보 */
-    #reportChannelChart,
-    #reportView canvas {
-      width: 100% !important;
-      max-width: 100% !important;
-      box-sizing: border-box !important;
-      display: block !important;
-    }
-    #reportChannelChart {
-      max-height: 130px !important;
-      height: 130px !important;
-    }
-    #reportView .rounded-lg.ring-1.ring-black\/5.p-4 {
-      padding: 8px 10px !important;
-      margin-top: 4px !important;
-    }
-    /* 2.5 AI 챗봇 응대 현황 (4개 카드) */
-    #reportAiAlfInsightSection {
-      margin-top: 8px !important;
-      padding: 0 !important;
-      background: none !important;
-      box-shadow: none !important;
-    }
-    #reportAlfKpiGrid {
-      display: grid !important;
-      grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-      gap: 8px !important;
-      margin-top: 4px !important;
-    }
-    #reportAlfKpiGrid > div {
-      padding: 7px 10px !important;
-    }
-    #reportAlfKpiGrid .text-2xl {
-      font-size: 18px !important;
-      line-height: 1.15 !important;
-    }
-    /* 3. 부문별 클레임 현황 (3개 카드): 미니 차트 높이와 테이블 폰트 완벽 복원 */
-    #reportThreePillarsSection {
-      break-before: avoid !important;
-      page-break-before: avoid !important;
-      margin-top: 8px !important;
-      padding-top: 0 !important;
-    }
-    #reportThreePillars {
-      display: grid !important;
-      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-      gap: 8px !important;
-      margin-top: 4px !important;
-    }
-    #reportThreePillars .flex.flex-col {
-      padding: 8px 10px !important;
-      break-inside: avoid !important;
-      page-break-inside: avoid !important;
-    }
-    #reportThreePillars .h-28 {
-      height: 80px !important;
-      padding: 4px !important;
-    }
-    #reportThreePillars canvas {
-      max-height: 74px !important;
-      height: 74px !important;
-    }
-    #reportThreePillars table {
-      font-size: 9.5px !important;
-    }
-    #reportThreePillars table col:nth-child(1) { width: 39% !important; }
-    #reportThreePillars table col:nth-child(2) { width: 13% !important; }
-    #reportThreePillars table col:nth-child(3) { width: 33% !important; }
-    #reportThreePillars table col:nth-child(4) { width: 15% !important; }
-    #reportThreePillars table th {
-      padding: 3px 2px !important;
-      font-size: 9px !important;
-    }
-    #reportThreePillars table td {
-      padding: 3px 2px !important;
-      font-size: 9.5px !important;
-    }
-    #reportThreePillars table span[class*="text-[11px]"] {
-      font-size: 9px !important;
-      letter-spacing: -0.2px !important;
-    }
-    #reportThreePillars table span[class*="text-[9.5px]"] {
-      font-size: 8px !important;
-      padding: 1px 2.5px !important;
-      line-height: 1.15 !important;
-      letter-spacing: -0.35px !important;
-    }
-    #reportThreePillars .space-y-2\.5 {
-      gap: 4px !important;
-    }
-    #reportThreePillars .space-y-2\.5 > div {
-      padding: 6px 8px !important;
-      font-size: 10.5px !important;
-    }
-    #reportThreePillars .space-y-2\.5 p {
-      font-size: 10px !important;
-      line-height: 1.4 !important;
-    }
+    #reportView section,
+    #reportThreePillarsSection,
+    #reportThreePillars .flex.flex-col,
     .pillar-card {
       break-inside: avoid !important;
       page-break-inside: avoid !important;
@@ -9149,7 +9033,7 @@
 
 <script src="data.js?v=20261113_1155"></script>
 <script src="engine.js?v=20261123_1630"></script>
-<script src="render.js?v=20261202_1450"></script>
+<script src="render.js?v=20261202_1500"></script>
 
 <script>
 
