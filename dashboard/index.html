@@ -346,11 +346,16 @@
       margin-top: 4px !important;
     }
     #reportKpi > div {
-      padding: 7px 10px !important;
+      padding: 7px 9px !important;
     }
     #reportKpi .text-2xl {
       font-size: 20px !important;
       line-height: 1.15 !important;
+    }
+    #reportKpi p:last-child {
+      font-size: 9px !important;
+      white-space: nowrap !important;
+      letter-spacing: -0.2px !important;
     }
     /* 2. 채널별 추이 차트: 우측 끝 잘림 없이 100% 온전한 너비 확보 */
     #reportChannelChart,
@@ -415,18 +420,29 @@
       height: 74px !important;
     }
     #reportThreePillars table {
-      font-size: 11px !important;
+      font-size: 9.5px !important;
     }
+    #reportThreePillars table col:nth-child(1) { width: 39% !important; }
+    #reportThreePillars table col:nth-child(2) { width: 13% !important; }
+    #reportThreePillars table col:nth-child(3) { width: 33% !important; }
+    #reportThreePillars table col:nth-child(4) { width: 15% !important; }
     #reportThreePillars table th {
-      padding: 3px 4px !important;
+      padding: 3px 2px !important;
+      font-size: 9px !important;
     }
     #reportThreePillars table td {
-      padding: 3px 4px !important;
+      padding: 3px 2px !important;
+      font-size: 9.5px !important;
+    }
+    #reportThreePillars table span[class*="text-[11px]"] {
+      font-size: 9px !important;
+      letter-spacing: -0.2px !important;
     }
     #reportThreePillars table span[class*="text-[9.5px]"] {
-      font-size: 9.5px !important;
-      padding: 1.5px 4px !important;
-      line-height: 1.2 !important;
+      font-size: 8px !important;
+      padding: 1px 2.5px !important;
+      line-height: 1.15 !important;
+      letter-spacing: -0.35px !important;
     }
     #reportThreePillars .space-y-2\.5 {
       gap: 4px !important;
@@ -9133,7 +9149,7 @@
 
 <script src="data.js?v=20261113_1155"></script>
 <script src="engine.js?v=20261123_1630"></script>
-<script src="render.js?v=20261126_1225"></script>
+<script src="render.js?v=20261202_1450"></script>
 
 <script>
 

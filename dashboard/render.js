@@ -2647,11 +2647,22 @@ async function exportReportPdf() {
         actualWidthPx = Math.ceil(rect.width);
         actualHeightPx = Math.ceil(rect.height);
         imgData = await window.htmlToImage.toPng(reportArticle, {
+          width: actualWidthPx,
+          height: actualHeightPx,
           pixelRatio: 2,
           backgroundColor: "#ffffff",
           skipFonts: true,
           cacheBust: false,
-          filter: filterNode
+          filter: filterNode,
+          style: {
+            margin: "0",
+            marginLeft: "0",
+            marginRight: "0",
+            marginTop: "0",
+            marginBottom: "0",
+            transform: "none",
+            boxShadow: "none"
+          }
         });
       } catch (htiErr) {
         console.warn("html-to-image 캡처 실패, html2canvas로 폴백:", htiErr);
