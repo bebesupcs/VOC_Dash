@@ -73,6 +73,12 @@ def normalize_claim_type(raw_val):
     s_clean = s.replace(" ", "")
     if s_clean in ["저단가반송", "저단가", "운임비불만", "운임비", "운임불만"]:
         return "저단가반송"
+    if s_clean == "주소오기재":
+        return "주소오류"
+    if s_clean == "출입불가":
+        return "출입불가반송"
+    if s_clean in ["송장탈거반송", "송장분실"]:
+        return "송장탈거"
     return s
 
 def ingest_cj_file(conn, fpath):

@@ -57,14 +57,23 @@ def mask_phone(phone_str):
     return p
 
 FARE_SYNONYMS = {"저단가반송", "저단가", "운임비불만", "운임비", "운임불만"}
+SHIPMENT_TYPE_MAP = {
+    "주소오기재": "주소오류",
+    "출입불가": "출입불가반송",
+    "송장탈거반송": "송장탈거",
+    "송장분실": "송장탈거",
+}
 
 
 def normalize_fare_label(val):
     if not val:
         return val
     s = str(val).strip()
-    if s.replace(" ", "") in FARE_SYNONYMS:
+    clean = s.replace(" ", "")
+    if clean in FARE_SYNONYMS:
         return "저단가반송"
+    if clean in SHIPMENT_TYPE_MAP:
+        return SHIPMENT_TYPE_MAP[clean]
     return s
 
 

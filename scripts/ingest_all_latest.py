@@ -335,6 +335,12 @@ def ingest_fulfillment_file(conn):
         c_clean = raw_type.replace(" ", "")
         if c_clean in ["저단가반송", "저단가", "운임비불만", "운임비", "운임불만"]:
             claim_type = "저단가반송"
+        elif c_clean == "주소오기재":
+            claim_type = "주소오류"
+        elif c_clean == "출입불가":
+            claim_type = "출입불가반송"
+        elif c_clean in ["송장탈거반송", "송장분실"]:
+            claim_type = "송장탈거"
         else:
             claim_type = raw_type or "기타"
         prod_name = str(row.get('품목명') or row.get('상품명') or '')
