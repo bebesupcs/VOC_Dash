@@ -447,8 +447,8 @@ def extract_dashboard_data(db_path, out_dir):
             "clean_prod": clean_prod if clean_prod else "배송 전반",
             "orderNo": (r["order_no"] or "").strip(),
             "invoice": (r["original_invoice_no"] or "").strip(),
-            "text": (r["claim_text"] or "").strip()[:150],
-            "action": (r["action_text"] or "").strip()[:100] or "교환/보상 처리",
+            "text": (r["claim_text"] or "").strip(),
+            "action": (r["action_text"] or "").strip() or "교환/보상 처리",
             "qty": r["damaged_qty"]
         }
         shipments_by_week[w_key].append(ship_item)
@@ -877,8 +877,8 @@ def extract_dashboard_data(db_path, out_dir):
             "reason": missed_reason,
             "tag": tag_str,
             "journey": r["journey"] or "",
-            "issue": raw_issue[:100],
-            "act": raw_act[:80],
+            "issue": raw_issue,
+            "act": raw_act,
             "is_in_hours": is_cti_in_hours
         }
         cti_by_week[w_key].append(cti_item)

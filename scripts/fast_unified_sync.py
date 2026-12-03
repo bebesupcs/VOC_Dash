@@ -465,9 +465,11 @@ def run_fast_patch(force_export=False, sync_api=False, api_days=7):
         log("▶ [대시보드 반영] VOC 웹 대시보드 실데이터(data.js, data.json) 고속 추출 중...", log_file)
         t_exp = time.time()
         try:
-            from export_dashboard_data import extract_dashboard_data, resolve_db_path
-            resolved_db = resolve_db_path(str(DB_PATH))
-            extract_dashboard_data(resolved_db, DASHBOARD_DIR)
+            import importlib
+            import export_dashboard_data
+            importlib.reload(export_dashboard_data)
+            resolved_db = export_dashboard_data.resolve_db_path(str(DB_PATH))
+            export_dashboard_data.extract_dashboard_data(resolved_db, DASHBOARD_DIR)
             log(f"  ✨ 대시보드 데이터 갱신 완료! ({time.time() - t_exp:.1f}초)", log_file)
         except Exception as e:
             log(f"  ❌ 대시보드 데이터 추출 오류: {e}", log_file)
