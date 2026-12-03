@@ -6664,7 +6664,7 @@ function renderServiceDetailTable(sChats) {
       <td class="py-2.5 px-2 font-medium text-zinc-800">${sub}</td>
       <td class="py-2.5 px-2 font-medium text-zinc-900 whitespace-nowrap">${custName}</td>
       <td class="py-2.5 px-2 text-zinc-600">${c.channel || "채널톡"}</td>
-      <td class="py-2.5 px-2 text-zinc-600">${c.mall || "자사몰/기타"}</td>
+      <td class="py-2.5 px-2 text-zinc-600">${c.mall || "확인불가"}</td>
       <td class="py-2.5 px-3 font-medium text-zinc-900">${c.prod || "–"}</td>
       <td class="py-2.5 px-4 text-zinc-800 break-words whitespace-normal min-w-[280px] max-w-md">${issueText}</td>
       <td class="py-2.5 px-4 text-zinc-600 break-words whitespace-normal min-w-[280px] max-w-md">${actText}</td>

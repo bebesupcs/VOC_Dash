@@ -685,7 +685,7 @@ def extract_dashboard_data(db_path, out_dir):
             "csat": csat,
             "prod": raw_prod if raw_prod else (brand or "기타"),
             "mfg": (r["manufacture_date"] or "").strip()[:30],
-            "mall": (r["mall_name"] or "").strip() or "자사몰/기타",
+            "mall": (r["mall_name"] or "").strip() or "확인불가",
             "issue": (r["customer_issue"] or "").strip()[:150],
             "act": (r["cs_action"] or "").strip()[:100],
             "agent": mgr_name,
