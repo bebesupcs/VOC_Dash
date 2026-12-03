@@ -3829,6 +3829,7 @@ function addCompPeriodWorksheet(wb, period) {
   const totalCount = targetChats.length;
 
   ws.columns = [
+    { key: "no", width: 7 },
     { key: "prod", width: 50 },
     { key: "count", width: 14 }
   ];
@@ -3836,10 +3837,10 @@ function addCompPeriodWorksheet(wb, period) {
   ws.getRow(1).height = 14;
 
   // Title Banner
-  ws.mergeCells("A2:B2");
+  ws.mergeCells("A2:C2");
   const r2 = ws.getRow(2);
   r2.height = 36;
-  for (let c = 1; c <= 2; c++) {
+  for (let c = 1; c <= 3; c++) {
     const cell = ws.getCell(2, c);
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2F2F2" } };
     cell.border = {
@@ -3869,15 +3870,19 @@ function addCompPeriodWorksheet(wb, period) {
   cA6.font = { name: "맑은 고딕", size: 11, bold: true, color: { argb: "FF111827" } };
   cA6.alignment = { vertical: "middle", horizontal: "left" };
 
-  const hA = ws.getCell("A8");
+  const hNo = ws.getCell("A8");
+  hNo.value = "No.";
+  hNo.alignment = { vertical: "middle", horizontal: "center" };
+
+  const hA = ws.getCell("B8");
   hA.value = "제품명";
   hA.alignment = { vertical: "middle", horizontal: "center" };
 
-  const hB = ws.getCell("B8");
+  const hB = ws.getCell("C8");
   hB.value = periodName;
   hB.alignment = { vertical: "middle", horizontal: "center" };
 
-  [hA, hB].forEach((cell) => {
+  [hNo, hA, hB].forEach((cell) => {
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF595959" } };
     cell.font = { name: "맑은 고딕", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
     cell.border = {
@@ -3889,11 +3894,22 @@ function addCompPeriodWorksheet(wb, period) {
   });
 
   let curRow = 9;
-  sortedList.forEach(([prodName, count]) => {
+  sortedList.forEach(([prodName, count], idx) => {
     const row = ws.getRow(curRow);
     row.height = 20;
 
-    const c1 = ws.getCell(curRow, 1);
+    const cNo = ws.getCell(curRow, 1);
+    cNo.value = idx + 1;
+    cNo.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF1F2937" } };
+    cNo.alignment = { vertical: "middle", horizontal: "center" };
+    cNo.border = {
+      top: { style: "thin", color: { argb: "FFD4D4D4" } },
+      left: { style: "thin", color: { argb: "FFD4D4D4" } },
+      bottom: { style: "thin", color: { argb: "FFD4D4D4" } },
+      right: { style: "thin", color: { argb: "FFD4D4D4" } }
+    };
+
+    const c1 = ws.getCell(curRow, 2);
     c1.value = prodName;
     c1.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF1F2937" } };
     c1.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
@@ -3904,7 +3920,7 @@ function addCompPeriodWorksheet(wb, period) {
       right: { style: "thin", color: { argb: "FFD4D4D4" } }
     };
 
-    const c2 = ws.getCell(curRow, 2);
+    const c2 = ws.getCell(curRow, 3);
     c2.value = count;
     c2.numFmt = "#,##0";
     c2.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF1F2937" } };
@@ -3921,19 +3937,20 @@ function addCompPeriodWorksheet(wb, period) {
 
   const fRow = ws.getRow(curRow);
   fRow.height = 24;
+  ws.mergeCells(curRow, 1, curRow, 2);
 
   const f1 = ws.getCell(curRow, 1);
   f1.value = "총합계";
   f1.font = { name: "맑은 고딕", size: 10, bold: true, color: { argb: "FF000000" } };
   f1.alignment = { vertical: "middle", horizontal: "center" };
 
-  const f2 = ws.getCell(curRow, 2);
+  const f2 = ws.getCell(curRow, 3);
   f2.value = totalCount;
   f2.numFmt = "#,##0";
   f2.font = { name: "맑은 고딕", size: 10, bold: true, color: { argb: "FF000000" } };
   f2.alignment = { vertical: "middle", horizontal: "right" };
 
-  [f1, f2].forEach((cell) => {
+  [ws.getCell(curRow, 1), ws.getCell(curRow, 2), f2].forEach((cell) => {
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF9FAFB" } };
     cell.border = {
       top: { style: "thin", color: { argb: "FF000000" } },
@@ -3962,7 +3979,7 @@ function addCompPeriodWorksheet(wb, period) {
   curRow += 2;
   const hRow = ws.getRow(curRow);
   hRow.height = 25;
-  const exHeaders = ["대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"];
+  const exHeaders = ["No.", "대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"];
   exHeaders.forEach((htxt, idx) => {
     const c = ws.getCell(curRow, idx + 1);
     c.value = htxt;
@@ -3978,13 +3995,14 @@ function addCompPeriodWorksheet(wb, period) {
   });
 
   if (excludedChats.length > 0) {
-    excludedChats.forEach((ex) => {
+    excludedChats.forEach((ex, exIdx) => {
       curRow++;
       const row = ws.getRow(curRow);
       row.height = 22;
       const reasonText = getCompExclusionReason(ex);
 
       const vals = [
+        exIdx + 1,
         getActualProductName(ex.prod),
         ex.cust || ex.name || "고객",
         ex.date || (ex.time ? ex.time.slice(0, 10) : "-"),
@@ -3996,9 +4014,9 @@ function addCompPeriodWorksheet(wb, period) {
       vals.forEach((v, idx) => {
         const c = ws.getCell(curRow, idx + 1);
         c.value = v;
-        c.font = { name: "맑은 고딕", size: 9.5, color: idx === 5 ? { argb: "FF9F1239" } : { argb: "FF1F2937" }, bold: idx === 1 || idx === 5 };
-        c.alignment = { vertical: "middle", horizontal: (idx === 0 || idx === 4) ? "left" : "center" };
-        if (idx === 5) {
+        c.font = { name: "맑은 고딕", size: 9.5, color: idx === 6 ? { argb: "FF9F1239" } : { argb: "FF1F2937" }, bold: idx === 2 || idx === 6 };
+        c.alignment = { vertical: "middle", horizontal: (idx === 1 || idx === 5) ? "left" : "center" };
+        if (idx === 6) {
           c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFE4E6" } };
         }
         c.border = {
@@ -4012,13 +4030,13 @@ function addCompPeriodWorksheet(wb, period) {
   } else {
     curRow++;
     ws.getRow(curRow).height = 24;
-    ws.mergeCells(curRow, 1, curRow, 6);
+    ws.mergeCells(curRow, 1, curRow, 7);
     const empC = ws.getCell(curRow, 1);
     empC.value = "※ 해당 기간 수기 보상 제외 내역 없음 (품질 클레임 전건 정상 보상 신청)";
     empC.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF4B5563" } };
     empC.alignment = { vertical: "middle", horizontal: "center" };
     empC.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
-    for (let c = 1; c <= 6; c++) {
+    for (let c = 1; c <= 7; c++) {
       ws.getCell(curRow, c).border = {
         top: { style: "thin", color: { argb: "FFD4D4D4" } },
         left: { style: "thin", color: { argb: "FFD4D4D4" } },
@@ -4070,9 +4088,10 @@ function addCompFullMatrixWorksheet(wb, period) {
     dateRange = `${year}-01-01 ~ ${year}-12-31`;
   }
 
-  const totalCols = 1 + bucketList.length + 1;
+  const totalCols = 2 + bucketList.length + 1;
 
   ws.columns = [
+    { key: "no", width: 7 },
     { key: "prod", width: 50 },
     ...bucketList.map((b, i) => ({ key: `b_${i}`, width: 11 })),
     { key: "total", width: 14 }
@@ -4116,10 +4135,11 @@ function addCompFullMatrixWorksheet(wb, period) {
 
   const r8 = ws.getRow(8);
   r8.height = 26;
-  const headerCells = [ws.getCell(8, 1)];
-  ws.getCell(8, 1).value = "제품명";
+  const headerCells = [ws.getCell(8, 1), ws.getCell(8, 2)];
+  ws.getCell(8, 1).value = "No.";
+  ws.getCell(8, 2).value = "제품명";
   bucketList.forEach((b, i) => {
-    const cell = ws.getCell(8, 2 + i);
+    const cell = ws.getCell(8, 3 + i);
     cell.value = b.label;
     headerCells.push(cell);
   });
@@ -4140,11 +4160,22 @@ function addCompFullMatrixWorksheet(wb, period) {
   });
 
   let curRow = 9;
-  sortedList.forEach(([prodName, bucketMap]) => {
+  sortedList.forEach(([prodName, bucketMap], rowIdx) => {
     const row = ws.getRow(curRow);
     row.height = 20;
 
-    const c1 = ws.getCell(curRow, 1);
+    const cNo = ws.getCell(curRow, 1);
+    cNo.value = rowIdx + 1;
+    cNo.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF1F2937" } };
+    cNo.alignment = { vertical: "middle", horizontal: "center" };
+    cNo.border = {
+      top: { style: "thin", color: { argb: "FFD4D4D4" } },
+      left: { style: "thin", color: { argb: "FFD4D4D4" } },
+      bottom: { style: "thin", color: { argb: "FFD4D4D4" } },
+      right: { style: "thin", color: { argb: "FFD4D4D4" } }
+    };
+
+    const c1 = ws.getCell(curRow, 2);
     c1.value = prodName;
     c1.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF1F2937" } };
     c1.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
@@ -4156,7 +4187,7 @@ function addCompFullMatrixWorksheet(wb, period) {
     };
 
     bucketList.forEach((b, i) => {
-      const cell = ws.getCell(curRow, 2 + i);
+      const cell = ws.getCell(curRow, 3 + i);
       const val = bucketMap[b.key] || 0;
       cell.value = val;
       cell.numFmt = "#,##0";
@@ -4187,6 +4218,7 @@ function addCompFullMatrixWorksheet(wb, period) {
 
   const fRow = ws.getRow(curRow);
   fRow.height = 24;
+  ws.mergeCells(curRow, 1, curRow, 2);
 
   const f1 = ws.getCell(curRow, 1);
   f1.value = "총합계";
@@ -4194,7 +4226,7 @@ function addCompFullMatrixWorksheet(wb, period) {
   f1.alignment = { vertical: "middle", horizontal: "center" };
 
   bucketList.forEach((b, i) => {
-    const cell = ws.getCell(curRow, 2 + i);
+    const cell = ws.getCell(curRow, 3 + i);
     cell.value = bucketTotals[i] || 0;
     cell.numFmt = "#,##0";
     cell.font = { name: "맑은 고딕", size: 10, bold: true, color: { argb: "FF000000" } };
@@ -4247,7 +4279,7 @@ function addCompFullMatrixWorksheet(wb, period) {
 
   curRow += 2;
   ws.getRow(curRow).height = 25;
-  const exHeaders = ["대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"];
+  const exHeaders = ["No.", "대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"];
   exHeaders.forEach((h, idx) => {
     const cell = ws.getCell(curRow, idx + 1);
     cell.value = h;
@@ -4263,7 +4295,7 @@ function addCompFullMatrixWorksheet(wb, period) {
   });
 
   if (allYearExcludedChats.length > 0) {
-    allYearExcludedChats.forEach((ex_r) => {
+    allYearExcludedChats.forEach((ex_r, exIdx) => {
       curRow++;
       ws.getRow(curRow).height = 20;
       const cidStr = String(ex_r.id);
@@ -4272,6 +4304,7 @@ function addCompFullMatrixWorksheet(wb, period) {
       const cName = getChatCustomerName(ex_r);
 
       const rowVals = [
+        exIdx + 1,
         getActualProductName(ex_r.prod),
         cName,
         exDate,
@@ -4290,9 +4323,9 @@ function addCompFullMatrixWorksheet(wb, period) {
           bottom: { style: "thin", color: { argb: "FFE5E7EB" } },
           right: { style: "thin", color: { argb: "FFE5E7EB" } }
         };
-        if (idx === 0) cell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
-        else if (idx === 4) cell.alignment = { vertical: "middle", horizontal: "left" };
-        else if (idx === 5) {
+        if (idx === 1) cell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+        else if (idx === 5) cell.alignment = { vertical: "middle", horizontal: "left" };
+        else if (idx === 6) {
           cell.alignment = { vertical: "middle", horizontal: "center" };
           cell.font = { name: "맑은 고딕", size: 9, bold: true, color: { argb: "FF9F1239" } };
           cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFE4E6" } };
@@ -4304,7 +4337,7 @@ function addCompFullMatrixWorksheet(wb, period) {
   } else {
     curRow++;
     ws.getRow(curRow).height = 24;
-    ws.mergeCells(curRow, 1, curRow, 6);
+    ws.mergeCells(curRow, 1, curRow, 7);
     const emptyCell = ws.getCell(curRow, 1);
     emptyCell.value = `※ ${year}년 연간 수기 보상 제외 내역 없음 (품질 클레임 전건 정상 보상 신청)`;
     emptyCell.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF6B7280" } };
@@ -10192,8 +10225,9 @@ async function exportCompPeriodSummaryExcel() {
     views: [{ showGridLines: true }]
   });
 
-  // Column widths: 제품명 50 (텍스트 잘림 방지), 건수 14
+  // Column widths: No. 7, 제품명 50 (텍스트 잘림 방지), 건수 14
   ws.columns = [
+    { key: "no", width: 7 },
     { key: "prod", width: 50 },
     { key: "count", width: 14 }
   ];
@@ -10201,11 +10235,11 @@ async function exportCompPeriodSummaryExcel() {
   // Row 1: Spacer
   ws.getRow(1).height = 14;
 
-  // Row 2: Title Banner (Merged A2:B2)
-  ws.mergeCells("A2:B2");
+  // Row 2: Title Banner (Merged A2:C2)
+  ws.mergeCells("A2:C2");
   const r2 = ws.getRow(2);
   r2.height = 36;
-  for (let c = 1; c <= 2; c++) {
+  for (let c = 1; c <= 3; c++) {
     const cell = ws.getCell(2, c);
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2F2F2" } };
     cell.border = {
@@ -10253,15 +10287,19 @@ async function exportCompPeriodSummaryExcel() {
   // Row 8: Table Header (Dark Charcoal, White Bold)
   const r8 = ws.getRow(8);
   r8.height = 26;
-  const hA = ws.getCell("A8");
+  const hNo = ws.getCell("A8");
+  hNo.value = "No.";
+  hNo.alignment = { vertical: "middle", horizontal: "center" };
+
+  const hA = ws.getCell("B8");
   hA.value = "제품명";
   hA.alignment = { vertical: "middle", horizontal: "center" };
 
-  const hB = ws.getCell("B8");
+  const hB = ws.getCell("C8");
   hB.value = periodName;
   hB.alignment = { vertical: "middle", horizontal: "center" };
 
-  [hA, hB].forEach((cell) => {
+  [hNo, hA, hB].forEach((cell) => {
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF595959" } };
     cell.font = { name: "맑은 고딕", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
     cell.border = {
@@ -10274,11 +10312,22 @@ async function exportCompPeriodSummaryExcel() {
 
   // Data Rows (Row 9~)
   let curRow = 9;
-  sortedList.forEach(([prodName, count]) => {
+  sortedList.forEach(([prodName, count], idx) => {
     const row = ws.getRow(curRow);
     row.height = 20;
 
-    const c1 = ws.getCell(curRow, 1);
+    const cNo = ws.getCell(curRow, 1);
+    cNo.value = idx + 1;
+    cNo.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF1F2937" } };
+    cNo.alignment = { vertical: "middle", horizontal: "center" };
+    cNo.border = {
+      top: { style: "thin", color: { argb: "FFD4D4D4" } },
+      left: { style: "thin", color: { argb: "FFD4D4D4" } },
+      bottom: { style: "thin", color: { argb: "FFD4D4D4" } },
+      right: { style: "thin", color: { argb: "FFD4D4D4" } }
+    };
+
+    const c1 = ws.getCell(curRow, 2);
     c1.value = prodName;
     c1.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF1F2937" } };
     c1.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
@@ -10289,7 +10338,7 @@ async function exportCompPeriodSummaryExcel() {
       right: { style: "thin", color: { argb: "FFD4D4D4" } }
     };
 
-    const c2 = ws.getCell(curRow, 2);
+    const c2 = ws.getCell(curRow, 3);
     c2.value = count;
     c2.numFmt = "#,##0";
     c2.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF1F2937" } };
@@ -10307,19 +10356,20 @@ async function exportCompPeriodSummaryExcel() {
   // Footer Row: 총합계 (상단 thin, 하단 double 회계 이중선)
   const fRow = ws.getRow(curRow);
   fRow.height = 24;
+  ws.mergeCells(curRow, 1, curRow, 2);
 
   const f1 = ws.getCell(curRow, 1);
   f1.value = "총합계";
   f1.font = { name: "맑은 고딕", size: 10, bold: true, color: { argb: "FF000000" } };
   f1.alignment = { vertical: "middle", horizontal: "center" };
 
-  const f2 = ws.getCell(curRow, 2);
+  const f2 = ws.getCell(curRow, 3);
   f2.value = totalCount;
   f2.numFmt = "#,##0";
   f2.font = { name: "맑은 고딕", size: 10, bold: true, color: { argb: "FF000000" } };
   f2.alignment = { vertical: "middle", horizontal: "right" };
 
-  [f1, f2].forEach((cell) => {
+  [ws.getCell(curRow, 1), ws.getCell(curRow, 2), f2].forEach((cell) => {
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF9FAFB" } };
     cell.border = {
       top: { style: "thin", color: { argb: "FF000000" } },
@@ -10348,7 +10398,7 @@ async function exportCompPeriodSummaryExcel() {
   curRow += 2;
   const hRow = ws.getRow(curRow);
   hRow.height = 25;
-  const exHeaders = ["대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"];
+  const exHeaders = ["No.", "대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"];
   exHeaders.forEach((htxt, idx) => {
     const c = ws.getCell(curRow, idx + 1);
     c.value = htxt;
@@ -10364,13 +10414,14 @@ async function exportCompPeriodSummaryExcel() {
   });
 
   if (excludedChats.length > 0) {
-    excludedChats.forEach((ex) => {
+    excludedChats.forEach((ex, exIdx) => {
       curRow++;
       const row = ws.getRow(curRow);
       row.height = 22;
       const reasonText = getCompExclusionReason(ex);
 
       const vals = [
+        exIdx + 1,
         getActualProductName(ex.prod),
         ex.cust || ex.name || "고객",
         ex.date || (ex.time ? ex.time.slice(0, 10) : "-"),
@@ -10382,9 +10433,9 @@ async function exportCompPeriodSummaryExcel() {
       vals.forEach((v, idx) => {
         const c = ws.getCell(curRow, idx + 1);
         c.value = v;
-        c.font = { name: "맑은 고딕", size: 9.5, color: idx === 5 ? { argb: "FF9F1239" } : { argb: "FF1F2937" }, bold: idx === 1 || idx === 5 };
-        c.alignment = { vertical: "middle", horizontal: (idx === 0 || idx === 4) ? "left" : "center" };
-        if (idx === 5) {
+        c.font = { name: "맑은 고딕", size: 9.5, color: idx === 6 ? { argb: "FF9F1239" } : { argb: "FF1F2937" }, bold: idx === 2 || idx === 6 };
+        c.alignment = { vertical: "middle", horizontal: (idx === 1 || idx === 5) ? "left" : "center" };
+        if (idx === 6) {
           c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFE4E6" } };
         }
         c.border = {
@@ -10398,13 +10449,13 @@ async function exportCompPeriodSummaryExcel() {
   } else {
     curRow++;
     ws.getRow(curRow).height = 24;
-    ws.mergeCells(curRow, 1, curRow, 6);
+    ws.mergeCells(curRow, 1, curRow, 7);
     const empC = ws.getCell(curRow, 1);
     empC.value = "※ 해당 기간 수기 보상 제외 내역 없음 (품질 클레임 전건 정상 보상 신청)";
     empC.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF4B5563" } };
     empC.alignment = { vertical: "middle", horizontal: "center" };
     empC.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
-    for (let c = 1; c <= 6; c++) {
+    for (let c = 1; c <= 7; c++) {
       ws.getCell(curRow, c).border = {
         top: { style: "thin", color: { argb: "FFD4D4D4" } },
         left: { style: "thin", color: { argb: "FFD4D4D4" } },
@@ -10483,10 +10534,11 @@ async function exportCompFullMatrixExcel() {
     views: [{ showGridLines: true }]
   });
 
-  const totalCols = 1 + bucketList.length + 1; // 제품명 + 각 버킷 + 총합계
+  const totalCols = 2 + bucketList.length + 1; // No. + 제품명 + 각 버킷 + 총합계
 
-  // Setup Column Widths: 제품명 50, 버킷열 11, 총합계 14
+  // Setup Column Widths: No. 7, 제품명 50, 버킷열 11, 총합계 14
   ws.columns = [
+    { key: "no", width: 7 },
     { key: "prod", width: 50 },
     ...bucketList.map((b, i) => ({ key: `b_${i}`, width: 11 })),
     { key: "total", width: 14 }
@@ -10547,7 +10599,7 @@ async function exportCompFullMatrixExcel() {
   // Row 8: Table Header (Dark Charcoal, White Bold)
   const r8 = ws.getRow(8);
   r8.height = 26;
-  const headers = ["제품명", ...bucketList.map((b) => b.label), "총합계"];
+  const headers = ["No.", "제품명", ...bucketList.map((b) => b.label), "총합계"];
   headers.forEach((h, idx) => {
     const cell = ws.getCell(8, idx + 1);
     cell.value = h;
@@ -10564,11 +10616,22 @@ async function exportCompFullMatrixExcel() {
 
   // Data Rows (Row 9~)
   let curRow = 9;
-  sortedList.forEach(([prodName, data]) => {
+  sortedList.forEach(([prodName, data], rowIdx) => {
     const row = ws.getRow(curRow);
     row.height = 20;
 
-    const c1 = ws.getCell(curRow, 1);
+    const cNo = ws.getCell(curRow, 1);
+    cNo.value = rowIdx + 1;
+    cNo.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF1F2937" } };
+    cNo.alignment = { vertical: "middle", horizontal: "center" };
+    cNo.border = {
+      top: { style: "thin", color: { argb: "FFD4D4D4" } },
+      left: { style: "thin", color: { argb: "FFD4D4D4" } },
+      bottom: { style: "thin", color: { argb: "FFD4D4D4" } },
+      right: { style: "thin", color: { argb: "FFD4D4D4" } }
+    };
+
+    const c1 = ws.getCell(curRow, 2);
     c1.value = prodName;
     c1.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF1F2937" } };
     c1.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
@@ -10580,7 +10643,7 @@ async function exportCompFullMatrixExcel() {
     };
 
     bucketList.forEach((b, bIdx) => {
-      const cell = ws.getCell(curRow, bIdx + 2);
+      const cell = ws.getCell(curRow, bIdx + 3);
       const val = data[b.key] || 0;
       cell.value = val > 0 ? val : null;
       cell.numFmt = "#,##0";
@@ -10613,6 +10676,7 @@ async function exportCompFullMatrixExcel() {
   // Footer Row: 합계 (상단 thin, 하단 double 회계 이중선)
   const fRow = ws.getRow(curRow);
   fRow.height = 24;
+  ws.mergeCells(curRow, 1, curRow, 2);
 
   const f1 = ws.getCell(curRow, 1);
   f1.value = "합계";
@@ -10631,7 +10695,7 @@ async function exportCompFullMatrixExcel() {
   }
 
   bucketTotals.forEach((tot, idx) => {
-    const cell = ws.getCell(curRow, idx + 2);
+    const cell = ws.getCell(curRow, idx + 3);
     cell.value = tot;
     cell.numFmt = "#,##0";
     cell.font = { name: "맑은 고딕", size: 10, bold: true, color: { argb: "FF000000" } };
@@ -10673,7 +10737,7 @@ async function exportCompFullMatrixExcel() {
 
   curRow += 2;
   ws.getRow(curRow).height = 25;
-  const exHeaders = ["대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"];
+  const exHeaders = ["No.", "대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"];
   exHeaders.forEach((h, idx) => {
     const cell = ws.getCell(curRow, idx + 1);
     cell.value = h;
@@ -10689,7 +10753,7 @@ async function exportCompFullMatrixExcel() {
   });
 
   if (allYearExcludedChats.length > 0) {
-    allYearExcludedChats.forEach((ex_r) => {
+    allYearExcludedChats.forEach((ex_r, exIdx) => {
       curRow++;
       ws.getRow(curRow).height = 20;
       const cidStr = String(ex_r.id);
@@ -10698,6 +10762,7 @@ async function exportCompFullMatrixExcel() {
       const cName = getChatCustomerName(ex_r);
 
       const rowVals = [
+        exIdx + 1,
         getActualProductName(ex_r.prod),
         cName,
         exDate,
@@ -10716,9 +10781,9 @@ async function exportCompFullMatrixExcel() {
           bottom: { style: "thin", color: { argb: "FFE5E7EB" } },
           right: { style: "thin", color: { argb: "FFE5E7EB" } }
         };
-        if (idx === 0) cell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
-        else if (idx === 4) cell.alignment = { vertical: "middle", horizontal: "left" };
-        else if (idx === 5) {
+        if (idx === 1) cell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+        else if (idx === 5) cell.alignment = { vertical: "middle", horizontal: "left" };
+        else if (idx === 6) {
           cell.alignment = { vertical: "middle", horizontal: "center" };
           cell.font = { name: "맑은 고딕", size: 9, bold: true, color: { argb: "FF9F1239" } };
           cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFE4E6" } };
@@ -10730,7 +10795,7 @@ async function exportCompFullMatrixExcel() {
   } else {
     curRow++;
     ws.getRow(curRow).height = 24;
-    ws.mergeCells(curRow, 1, curRow, 6);
+    ws.mergeCells(curRow, 1, curRow, 7);
     const emptyCell = ws.getCell(curRow, 1);
     emptyCell.value = `※ ${year}년 연간 수기 보상 제외 내역 없음 (품질 클레임 전건 정상 보상 신청)`;
     emptyCell.font = { name: "맑은 고딕", size: 9.5, color: { argb: "FF6B7280" } };

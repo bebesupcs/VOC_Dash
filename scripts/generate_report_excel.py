@@ -2408,17 +2408,18 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
     # =============================================================
     ws_comp = wb.create_sheet("보상내역서")
     ws_comp.views.sheetView[0].showGridLines = True
-    ws_comp.column_dimensions["A"].width = 46
-    ws_comp.column_dimensions["B"].width = 16
-    ws_comp.column_dimensions["C"].width = 15
-    ws_comp.column_dimensions["D"].width = 16
-    ws_comp.column_dimensions["E"].width = 38
-    ws_comp.column_dimensions["F"].width = 25
+    ws_comp.column_dimensions["A"].width = 7
+    ws_comp.column_dimensions["B"].width = 46
+    ws_comp.column_dimensions["C"].width = 16
+    ws_comp.column_dimensions["D"].width = 15
+    ws_comp.column_dimensions["E"].width = 16
+    ws_comp.column_dimensions["F"].width = 38
+    ws_comp.column_dimensions["G"].width = 25
 
-    # Title Banner (A2:F2)
-    ws_comp.merge_cells("A2:F2")
+    # Title Banner (A2:G2)
+    ws_comp.merge_cells("A2:G2")
     ws_comp.row_dimensions[2].height = 36
-    apply_box(ws_comp, 2, 1, 2, 6, fill_banner, border_double_bottom)
+    apply_box(ws_comp, 2, 1, 2, 7, fill_banner, border_double_bottom)
     t_c = ws_comp.cell(row=2, column=1, value=f"[CX팀] 품질 클레임 보상 내역 및 수기 제외 관리 ({period_disp})")
     t_c.font = font_title; t_c.alignment = Alignment(vertical="center", horizontal="center")
 
@@ -2442,25 +2443,31 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
 
     # Table Header (Row 9)
     ws_comp.row_dimensions[9].height = 26
-    c_h1 = ws_comp.cell(row=9, column=1, value="제품명")
-    c_h2 = ws_comp.cell(row=9, column=2, value=period_disp)
-    for c in (c_h1, c_h2):
+    c_h0 = ws_comp.cell(row=9, column=1, value="No.")
+    c_h1 = ws_comp.cell(row=9, column=2, value="제품명")
+    c_h2 = ws_comp.cell(row=9, column=3, value=period_disp)
+    for c in (c_h0, c_h1, c_h2):
         c.font = font_tbl_h; c.fill = fill_teal_header; c.alignment = Alignment(vertical="center", horizontal="center"); c.border = border_thin
 
     cur_r = 10
-    for pname, pcnt in sorted_comp:
+    for idx_no, (pname, pcnt) in enumerate(sorted_comp, 1):
         ws_comp.row_dimensions[cur_r].height = 20
-        c1 = ws_comp.cell(row=cur_r, column=1, value=pname)
-        c2 = ws_comp.cell(row=cur_r, column=2, value=pcnt)
+        c0 = ws_comp.cell(row=cur_r, column=1, value=idx_no)
+        c1 = ws_comp.cell(row=cur_r, column=2, value=pname)
+        c2 = ws_comp.cell(row=cur_r, column=3, value=pcnt)
+        c0.font = font_regular; c0.alignment = Alignment(vertical="center", horizontal="center"); c0.border = border_thin
         c1.font = font_regular; c1.alignment = Alignment(vertical="center", horizontal="left", indent=1); c1.border = border_thin
         c2.font = font_regular; c2.alignment = Alignment(vertical="center", horizontal="right"); c2.border = border_thin; c2.number_format = "#,##0"
         cur_r += 1
 
     # Total Row
     ws_comp.row_dimensions[cur_r].height = 24
+    ws_comp.merge_cells(start_row=cur_r, start_column=1, end_row=cur_r, end_column=2)
     f1 = ws_comp.cell(row=cur_r, column=1, value="총합계")
-    f2 = ws_comp.cell(row=cur_r, column=2, value=sum(comp_counts.values()))
+    f1_b = ws_comp.cell(row=cur_r, column=2)
+    f2 = ws_comp.cell(row=cur_r, column=3, value=sum(comp_counts.values()))
     f1.font = font_bold; f1.alignment = Alignment(vertical="center", horizontal="center"); f1.border = border_double_bottom; f1.fill = fill_total
+    f1_b.border = border_double_bottom; f1_b.fill = fill_total
     f2.font = font_bold; f2.alignment = Alignment(vertical="center", horizontal="right"); f2.border = border_double_bottom; f2.fill = fill_total; f2.number_format = "#,##0"
 
     # Section 2: 보상 제외 내역 (수기 예외 관리)
@@ -2476,7 +2483,7 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
 
     cur_r += 2
     ws_comp.row_dimensions[cur_r].height = 25
-    ex_headers = ["대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"]
+    ex_headers = ["No.", "대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"]
     for ci, h_txt in enumerate(ex_headers, 1):
         cell = ws_comp.cell(row=cur_r, column=ci, value=h_txt)
         cell.font = font_tbl_h
@@ -2485,16 +2492,18 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
         cell.border = border_thin
 
     if excluded_chats:
-        for ex_r in excluded_chats:
+        for ex_idx, ex_r in enumerate(excluded_chats, 1):
             cur_r += 1
             ws_comp.row_dimensions[cur_r].height = 22
-            c_p = ws_comp.cell(row=cur_r, column=1, value=ex_r.get("prod", "기타"))
-            c_c = ws_comp.cell(row=cur_r, column=2, value=ex_r.get("cust", "고객"))
-            c_d = ws_comp.cell(row=cur_r, column=3, value=ex_r.get("date", "-"))
-            c_t = ws_comp.cell(row=cur_r, column=4, value=ex_r.get("tagB", "") or ex_r.get("tagC", "") or "-")
-            c_i = ws_comp.cell(row=cur_r, column=5, value=ex_r.get("issue", "-"))
-            c_r = ws_comp.cell(row=cur_r, column=6, value=ex_r.get("exReason", "관리자 수기 제외"))
+            c_n = ws_comp.cell(row=cur_r, column=1, value=ex_idx)
+            c_p = ws_comp.cell(row=cur_r, column=2, value=ex_r.get("prod", "기타"))
+            c_c = ws_comp.cell(row=cur_r, column=3, value=ex_r.get("cust", "고객"))
+            c_d = ws_comp.cell(row=cur_r, column=4, value=ex_r.get("date", "-"))
+            c_t = ws_comp.cell(row=cur_r, column=5, value=ex_r.get("tagB", "") or ex_r.get("tagC", "") or "-")
+            c_i = ws_comp.cell(row=cur_r, column=6, value=ex_r.get("issue", "-"))
+            c_r = ws_comp.cell(row=cur_r, column=7, value=ex_r.get("exReason", "관리자 수기 제외"))
 
+            c_n.font = font_regular; c_n.alignment = Alignment(vertical="center", horizontal="center"); c_n.border = border_thin
             c_p.font = font_regular; c_p.alignment = Alignment(vertical="center", horizontal="left", indent=1); c_p.border = border_thin
             c_c.font = font_bold; c_c.alignment = Alignment(vertical="center", horizontal="center"); c_c.border = border_thin
             c_d.font = font_regular; c_d.alignment = Alignment(vertical="center", horizontal="center"); c_d.border = border_thin
@@ -2504,10 +2513,10 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
     else:
         cur_r += 1
         ws_comp.row_dimensions[cur_r].height = 24
-        ws_comp.merge_cells(start_row=cur_r, start_column=1, end_row=cur_r, end_column=6)
+        ws_comp.merge_cells(start_row=cur_r, start_column=1, end_row=cur_r, end_column=7)
         c_emp = ws_comp.cell(row=cur_r, column=1, value="※ 해당 기간 수기 보상 제외 내역 없음 (품질 클레임 전건 정상 보상 신청)")
         c_emp.font = font_regular; c_emp.alignment = Alignment(vertical="center", horizontal="center"); c_emp.fill = fill_total
-        apply_box(ws_comp, cur_r, 1, cur_r, 6, fill=fill_total, border=border_thin)
+        apply_box(ws_comp, cur_r, 1, cur_r, 7, fill=fill_total, border=border_thin)
 
     # =============================================================
     # [Sheet 5: 보상내역서_전체] (1월~12월 연간 월별 누적 피벗 매트릭스)
@@ -2516,10 +2525,11 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
     ws_comp_all.views.sheetView[0].showGridLines = True
     
     month_cols = [f"{m}월" for m in range(1, 13)]
-    total_cols = 1 + len(month_cols) + 1 # 제품명 + 12개 월 + 총합계 (14열)
+    total_cols = 2 + len(month_cols) + 1 # No. + 제품명 + 12개 월 + 총합계 (15열)
 
-    ws_comp_all.column_dimensions["A"].width = 50
-    for ci in range(2, total_cols):
+    ws_comp_all.column_dimensions["A"].width = 7
+    ws_comp_all.column_dimensions["B"].width = 50
+    for ci in range(3, total_cols):
         ws_comp_all.column_dimensions[get_column_letter(ci)].width = 11
     ws_comp_all.column_dimensions[get_column_letter(total_cols)].width = 14
 
@@ -2539,16 +2549,18 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
 
     # Table Header (Row 8)
     ws_comp_all.row_dimensions[8].height = 26
-    c_a_h1 = ws_comp_all.cell(row=8, column=1, value="제품명")
+    c_a_h0 = ws_comp_all.cell(row=8, column=1, value="No.")
+    c_a_h0.font = font_tbl_h; c_a_h0.fill = fill_slate_header; c_a_h0.alignment = Alignment(vertical="center", horizontal="center"); c_a_h0.border = border_thin
+    c_a_h1 = ws_comp_all.cell(row=8, column=2, value="제품명")
     c_a_h1.font = font_tbl_h; c_a_h1.fill = fill_slate_header; c_a_h1.alignment = Alignment(vertical="center", horizontal="center"); c_a_h1.border = border_thin
     
     # 현재 월(cur_month_num) 하이라이트용
     cur_m_match = re.search(r'(\d+)', str(cur_week.get("month", "10")))
     cur_m_num = int(cur_m_match.group(1)) if cur_m_match else 10
 
-    for idx, m_lbl in enumerate(month_cols, 2):
+    for idx, m_lbl in enumerate(month_cols, 3):
         cell = ws_comp_all.cell(row=8, column=idx, value=m_lbl)
-        is_cur = (idx - 1 == cur_m_num)
+        is_cur = (idx - 2 == cur_m_num)
         cell.font = font_tbl_h
         cell.fill = fill_teal_header if is_cur else fill_slate_header
         cell.alignment = Alignment(vertical="center", horizontal="center")
@@ -2584,11 +2596,13 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
     sorted_matrix = sorted(matrix.items(), key=lambda x: x[1]["total"], reverse=True)
 
     cur_r = 9
-    for pname, row_map in sorted_matrix:
+    for idx_no, (pname, row_map) in enumerate(sorted_matrix, 1):
         ws_comp_all.row_dimensions[cur_r].height = 20
-        c1 = ws_comp_all.cell(row=cur_r, column=1, value=pname)
+        c0 = ws_comp_all.cell(row=cur_r, column=1, value=idx_no)
+        c0.font = font_regular; c0.alignment = Alignment(vertical="center", horizontal="center"); c0.border = border_thin
+        c1 = ws_comp_all.cell(row=cur_r, column=2, value=pname)
         c1.font = font_regular; c1.alignment = Alignment(vertical="center", horizontal="left", indent=1); c1.border = border_thin
-        for idx, m_lbl in enumerate(month_cols, 2):
+        for idx, m_lbl in enumerate(month_cols, 3):
             val = row_map.get(m_lbl, 0)
             cell = ws_comp_all.cell(row=cur_r, column=idx, value=val if val > 0 else "")
             cell.font = font_bold if val > 0 else font_muted
@@ -2600,9 +2614,12 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
 
     # Total Row
     ws_comp_all.row_dimensions[cur_r].height = 24
+    ws_comp_all.merge_cells(start_row=cur_r, start_column=1, end_row=cur_r, end_column=2)
     f_all_1 = ws_comp_all.cell(row=cur_r, column=1, value="총합계")
+    f_all_1b = ws_comp_all.cell(row=cur_r, column=2)
     f_all_1.font = font_bold; f_all_1.alignment = Alignment(vertical="center", horizontal="center"); f_all_1.border = border_double_bottom; f_all_1.fill = fill_total
-    for idx, m_tot in enumerate(month_totals, 2):
+    f_all_1b.border = border_double_bottom; f_all_1b.fill = fill_total
+    for idx, m_tot in enumerate(month_totals, 3):
         cell = ws_comp_all.cell(row=cur_r, column=idx, value=m_tot)
         cell.font = font_bold; cell.alignment = Alignment(vertical="center", horizontal="right"); cell.border = border_double_bottom; cell.fill = fill_total
         cell.number_format = "#,##0"
@@ -2612,11 +2629,15 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
     # 수기 제외 건수 월별 참고 행 (별도 표시)
     cur_r += 2
     ws_comp_all.row_dimensions[cur_r].height = 22
+    ws_comp_all.merge_cells(start_row=cur_r, start_column=1, end_row=cur_r, end_column=2)
     ex_row_label = ws_comp_all.cell(row=cur_r, column=1, value="[참고] 수기 보상 제외 건수 (월별 예외 관리)")
+    ex_row_label_b = ws_comp_all.cell(row=cur_r, column=2)
     ex_row_label.font = Font(name="맑은 고딕", size=9.5, bold=True, color="9F1239")
     ex_row_label.alignment = Alignment(vertical="center", horizontal="left", indent=1)
     ex_row_label.border = border_thin
     ex_row_label.fill = fill_rose_banner
+    ex_row_label_b.border = border_thin
+    ex_row_label_b.fill = fill_rose_banner
 
     # 월별 제외 건수 집계
     ex_month_totals = [0] * 12
@@ -2637,7 +2658,7 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
             ex_month_totals[m_idx] += 1
             ex_grand_total += 1
 
-    for idx, ex_cnt in enumerate(ex_month_totals, 2):
+    for idx, ex_cnt in enumerate(ex_month_totals, 3):
         c_ex = ws_comp_all.cell(row=cur_r, column=idx, value=ex_cnt if ex_cnt > 0 else "-")
         c_ex.font = Font(name="맑은 고딕", size=9.5, bold=(ex_cnt > 0), color="9F1239" if ex_cnt > 0 else "9CA3AF")
         c_ex.alignment = Alignment(vertical="center", horizontal="right")
@@ -2679,7 +2700,7 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
 
     cur_r += 2
     ws_comp_all.row_dimensions[cur_r].height = 25
-    ex_headers = ["대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"]
+    ex_headers = ["No.", "대상 제품명", "고객명", "문의일자", "클레임 유형", "고객 불만 내용 원문", "보상 제외 사유"]
     for ci, h_txt in enumerate(ex_headers, 1):
         cell = ws_comp_all.cell(row=cur_r, column=ci, value=h_txt)
         cell.font = font_tbl_h
@@ -2688,16 +2709,18 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
         cell.border = border_thin
 
     if all_year_excluded:
-        for ex_r in all_year_excluded:
+        for ex_idx, ex_r in enumerate(all_year_excluded, 1):
             cur_r += 1
             ws_comp_all.row_dimensions[cur_r].height = 22
-            c_p = ws_comp_all.cell(row=cur_r, column=1, value=ex_r.get("prod", "기타"))
-            c_c = ws_comp_all.cell(row=cur_r, column=2, value=ex_r.get("cust", "고객"))
-            c_d = ws_comp_all.cell(row=cur_r, column=3, value=ex_r.get("date", "-"))
-            c_t = ws_comp_all.cell(row=cur_r, column=4, value=ex_r.get("tagB", "") or ex_r.get("tagC", "") or "-")
-            c_i = ws_comp_all.cell(row=cur_r, column=5, value=ex_r.get("issue", "-"))
-            c_r = ws_comp_all.cell(row=cur_r, column=6, value=ex_r.get("exReason", "관리자 수기 제외"))
+            c_n = ws_comp_all.cell(row=cur_r, column=1, value=ex_idx)
+            c_p = ws_comp_all.cell(row=cur_r, column=2, value=ex_r.get("prod", "기타"))
+            c_c = ws_comp_all.cell(row=cur_r, column=3, value=ex_r.get("cust", "고객"))
+            c_d = ws_comp_all.cell(row=cur_r, column=4, value=ex_r.get("date", "-"))
+            c_t = ws_comp_all.cell(row=cur_r, column=5, value=ex_r.get("tagB", "") or ex_r.get("tagC", "") or "-")
+            c_i = ws_comp_all.cell(row=cur_r, column=6, value=ex_r.get("issue", "-"))
+            c_r = ws_comp_all.cell(row=cur_r, column=7, value=ex_r.get("exReason", "관리자 수기 제외"))
 
+            c_n.font = font_regular; c_n.alignment = Alignment(vertical="center", horizontal="center"); c_n.border = border_thin
             c_p.font = font_regular; c_p.alignment = Alignment(vertical="center", horizontal="left", indent=1); c_p.border = border_thin
             c_c.font = font_bold; c_c.alignment = Alignment(vertical="center", horizontal="center"); c_c.border = border_thin
             c_d.font = font_regular; c_d.alignment = Alignment(vertical="center", horizontal="center"); c_d.border = border_thin
@@ -2707,10 +2730,10 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
     else:
         cur_r += 1
         ws_comp_all.row_dimensions[cur_r].height = 24
-        ws_comp_all.merge_cells(start_row=cur_r, start_column=1, end_row=cur_r, end_column=6)
+        ws_comp_all.merge_cells(start_row=cur_r, start_column=1, end_row=cur_r, end_column=7)
         c_emp = ws_comp_all.cell(row=cur_r, column=1, value=f"※ {year_str}년 연간 수기 보상 제외 내역 없음 (품질 클레임 전건 정상 보상 신청)")
         c_emp.font = font_regular; c_emp.alignment = Alignment(vertical="center", horizontal="center"); c_emp.fill = fill_total
-        apply_box(ws_comp_all, cur_r, 1, cur_r, 6, fill=fill_total, border=border_thin)
+        apply_box(ws_comp_all, cur_r, 1, cur_r, 7, fill=fill_total, border=border_thin)
 
     return wb, period_disp
 
