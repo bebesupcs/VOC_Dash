@@ -2,7 +2,6 @@
   "use strict";
 
   let rcWindowKey = "7d";
-  let rcMonthFilter = "all";
   let rcCatFilter = "all";
   let rcChannelFilter = "all";
   let rcSearchQuery = "";
@@ -48,48 +47,120 @@
     return Number(n || 0).toLocaleString("ko-KR");
   }
 
-  function getActiveBucket(winData) {
-    if (!winData) return null;
-    if (rcMonthFilter === "all") return winData.summary;
-    if (rcMonthFilter === "full_omni") {
-      // 식별율 90% 이상 월 합산 (2026-02, 2026-07~11 등 전채널 100% 구간)
-      const acc = {
-        total_inbound: 0,
-        customer_total: 0,
-        customer_identifiable: 0,
-        partner_total: 0,
-        partner_recontact: 0,
-        raw_recontact: 0,
-        excluded_wait_process: 0,
-        excluded_order_payment: 0,
-        excluded_info_photo: 0,
-        missed_or_drop: 0,
-        simple_callback: 0,
-        other_answered: 0,
-        real_recontact: 0,
-        adj_total_recontact: 0,
-        reopened_chats: 0,
-      };
-      Object.values(winData.by_month || {}).forEach((m) => {
-        if ((m.coverage_pct || 0) >= 90) {
-          Object.keys(acc).forEach((k) => {
-            acc[k] += Number(m[k] || 0);
-          });
-        }
+  function makeEmptyBucket() {
+    return {
+      total_inbound: 0,
+      customer_total: 0,
+      customer_identifiable: 0,
+      partner_total: 0,
+      partner_recontact: 0,
+      raw_recontact: 0,
+      excluded_wait_process: 0,
+      excluded_order_payment: 0,
+      excluded_info_photo: 0,
+      missed_or_drop: 0,
+      simple_callback: 0,
+      other_answered: 0,
+      real_recontact: 0,
+      adj_total_recontact: 0,
+      reopened_chats: 0,
+    };
+  }
+
+  function finalizeBucket(acc) {
+    const denom = acc.customer_identifiable || acc.customer_total || 0;
+    acc.coverage_pct = acc.customer_total ? +(acc.customer_identifiable / acc.customer_total * 100).toFixed(1) : 0;
+    acc.excluded_total = (acc.excluded_wait_process || 0) + (acc.excluded_order_payment || 0) + (acc.excluded_info_photo || 0);
+    acc.excluded_rate = denom ? +(acc.excluded_total / denom * 100).toFixed(2) : 0;
+    acc.missed_rate = denom ? +(acc.missed_or_drop / denom * 100).toFixed(2) : 0;
+    acc.real_rate = denom ? +(acc.real_recontact / denom * 100).toFixed(2) : 0;
+    acc.simple_callback_rate = denom ? +(acc.simple_callback / denom * 100).toFixed(2) : 0;
+    acc.other_answered_rate = denom ? +(acc.other_answered / denom * 100).toFixed(2) : 0;
+    acc.adj_total_rate = denom ? +(acc.adj_total_recontact / denom * 100).toFixed(2) : 0;
+    acc.partner_recontact_rate = acc.partner_total ? +(acc.partner_recontact / acc.partner_total * 100).toFixed(2) : 0;
+    return acc;
+  }
+
+  function sumBuckets(buckets) {
+    const acc = makeEmptyBucket();
+    buckets.forEach((b) => {
+      if (!b) return;
+      Object.keys(acc).forEach((k) => {
+        acc[k] += Number(b[k] || 0);
       });
-      const denom = acc.customer_identifiable || acc.customer_total || 1;
-      acc.coverage_pct = acc.customer_total ? +(acc.customer_identifiable / acc.customer_total * 100).toFixed(1) : 0;
-      acc.excluded_total = acc.excluded_wait_process + acc.excluded_order_payment + acc.excluded_info_photo;
-      acc.excluded_rate = +(acc.excluded_total / denom * 100).toFixed(2);
-      acc.missed_rate = +(acc.missed_or_drop / denom * 100).toFixed(2);
-      acc.real_rate = +(acc.real_recontact / denom * 100).toFixed(2);
-      acc.simple_callback_rate = +(acc.simple_callback / denom * 100).toFixed(2);
-      acc.other_answered_rate = +(acc.other_answered / denom * 100).toFixed(2);
-      acc.adj_total_rate = +(acc.adj_total_recontact / denom * 100).toFixed(2);
-      acc.partner_recontact_rate = acc.partner_total ? +(acc.partner_recontact / acc.partner_total * 100).toFixed(2) : 0;
-      return acc;
+    });
+    return finalizeBucket(acc);
+  }
+
+  function getQuarterMonths(qKey) {
+    // e.g. "2026-Q4" -> ["2026-10", "2026-11", "2026-12"]
+    const m = String(qKey || "").match(/^(\d{4})-Q([1-4])$/);
+    if (!m) return [];
+    const yr = m[1];
+    const q = Number(m[2]);
+    const startM = (q - 1) * 3 + 1;
+    return [0, 1, 2].map((i) => `${yr}-${String(startM + i).padStart(2, "0")}`);
+  }
+
+  function resolveSidebarContext(winData) {
+    const E = window.VOC_ENGINE;
+    const mode = (E && E.state && E.state.mode) || "yearly";
+    const period = (E && typeof E.getPeriod === "function" && E.getPeriod()) || { key: "2026", label: "2026년 전체" };
+    const pKey = String(period.key || "2026");
+    const pLabel = period.label || pKey;
+
+    if (mode === "weekly") {
+      const wkShort = pKey.replace(/^\d{4}-/, ""); // "2026-W48" -> "W48"
+      const is2026 = pKey.startsWith("2026");
+      const bucket = (is2026 && winData.by_week && winData.by_week[wkShort]) || finalizeBucket(makeEmptyBucket());
+      return {
+        mode,
+        periodKey: pKey,
+        periodLabel: `${pLabel} (${period.week_of_month || wkShort})`,
+        bucket,
+        matchCase: (c) => is2026 && c.week === wkShort,
+        isOutOfRange: !is2026,
+      };
     }
-    return (winData.by_month && winData.by_month[rcMonthFilter]) || winData.summary;
+
+    if (mode === "monthly") {
+      const bucket = (winData.by_month && winData.by_month[pKey]) || finalizeBucket(makeEmptyBucket());
+      return {
+        mode,
+        periodKey: pKey,
+        periodLabel: pLabel,
+        bucket,
+        matchCase: (c) => c.month === pKey,
+        isOutOfRange: !pKey.startsWith("2026"),
+      };
+    }
+
+    if (mode === "quarterly") {
+      const qMonths = getQuarterMonths(pKey);
+      const is2026 = pKey.startsWith("2026");
+      const bucket = is2026
+        ? sumBuckets(qMonths.map((mk) => winData.by_month && winData.by_month[mk]))
+        : finalizeBucket(makeEmptyBucket());
+      return {
+        mode,
+        periodKey: pKey,
+        periodLabel: pLabel,
+        bucket,
+        matchCase: (c) => is2026 && qMonths.includes(c.month),
+        isOutOfRange: !is2026,
+      };
+    }
+
+    // yearly
+    const is2026 = pKey === "2026";
+    return {
+      mode: "yearly",
+      periodKey: pKey,
+      periodLabel: pLabel,
+      bucket: is2026 ? winData.summary : finalizeBucket(makeEmptyBucket()),
+      matchCase: () => is2026,
+      isOutOfRange: !is2026,
+    };
   }
 
   function renderRecontact() {
@@ -107,20 +178,16 @@
     }
 
     const winData = payload.windows[rcWindowKey];
-    const s = getActiveBucket(winData);
-    const months = Object.keys(winData.by_month || {}).sort();
+    const ctx = resolveSidebarContext(winData);
+    const s = ctx.bucket;
 
-    // 월 셀렉트 옵션
-    const monthOptions = [
-      `<option value="all" ${rcMonthFilter === "all" ? "selected" : ""}>2026년 전체</option>`,
-      `<option value="full_omni" ${rcMonthFilter === "full_omni" ? "selected" : ""}>전채널 100% 식별 구간 (2월, 7~11월)</option>`,
-      ...months.map(
-        (m) =>
-          `<option value="${esc(m)}" ${rcMonthFilter === m ? "selected" : ""}>${esc(m)} (식별 ${(winData.by_month[m].coverage_pct || 0).toFixed(0)}%)</option>`
-      ),
-    ].join("");
+    const outOfRangeNotice = ctx.isOutOfRange
+      ? `<div class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-2.5 text-xs text-amber-800">
+           ⚠️ 옴니채널 재인입 분석은 <strong>2026년 데이터</strong>부터 제공됩니다. 좌측 사이드바에서 2026년 기간을 선택해 주세요.
+         </div>`
+      : "";
 
-    // 채널별 비교 뱃지
+    // 채널별 비교 뱃지 (2026년 누적)
     const chOrder = ["전화", "채팅", "네이버톡톡"];
     const chCardsHtml = chOrder
       .map((ch) => {
@@ -179,21 +246,26 @@
 
     root.innerHTML = `
       <div class="space-y-5">
-        <!-- 상단 헤더 & 필터 바 -->
+        ${outOfRangeNotice}
+
+        <!-- 상단 헤더 & 필터 바 (좌측 사이드바 기간 필터 100% 연동) -->
         <div class="rounded-2xl bg-white p-5 border border-black/5 shadow-sm">
           <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
             <div>
               <div class="flex items-center gap-2 flex-wrap">
                 <h2 class="text-lg font-extrabold text-zinc-900">🔁 옴니채널 재인입 분석</h2>
+                <span class="inline-flex items-center rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-bold text-zinc-800 border border-black/10">
+                  📅 ${esc(ctx.periodLabel)}
+                </span>
                 <span class="inline-flex items-center rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-800 border border-teal-200">
-                  전화 · 채팅 · 네이버톡톡 전 채널 통합
+                  전화 · 채팅 · 네이버톡톡 통합
                 </span>
                 <span class="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200">
                   제휴사/택배 재인입 ${fmtNum(s.partner_recontact)}건 (KPI 제외·별도표시)
                 </span>
               </div>
               <p class="text-xs text-zinc-500 mt-1">
-                동일 고객(ChannelTalk userId / 발신번호 기준)이 <strong>${rcWindowKey === "7d" ? "7일" : "3일(72시간)"} 이내</strong> 재인입한 비중 분석 · 정상 프로세스(회수/시일소요, 전화주문/입금) 제외 · A안 적용
+                좌측 사이드바 기간 설정(주간·월간·분기·연간)에 자동 연동됩니다 · 동일 고객 <strong>${rcWindowKey === "7d" ? "7일" : "3일(72시간)"} 이내</strong> 재인입 분석 · 정상 프로세스 제외 · A안 적용
               </p>
             </div>
 
@@ -206,10 +278,6 @@
                   3일(72h) 이내
                 </button>
               </div>
-
-              <select id="rcMonthSel" class="rounded-xl border border-black/10 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 focus:outline-none focus:ring-2 focus:ring-teal-500">
-                ${monthOptions}
-              </select>
             </div>
           </div>
 
@@ -289,7 +357,7 @@
 
         <!-- 채널별 실질 재인입율 요약 -->
         <div class="rounded-2xl bg-white p-4 border border-black/5 shadow-sm">
-          <div class="text-xs font-bold text-zinc-700 mb-3">채널별 재인입 비중 (2026년 전체 기준)</div>
+          <div class="text-xs font-bold text-zinc-700 mb-3">채널별 재인입 비중 (2026년 전체 누적 기준)</div>
           <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
             ${chCardsHtml}
           </div>
@@ -301,7 +369,7 @@
             <div class="flex items-center justify-between mb-3">
               <div>
                 <h3 class="text-sm font-bold text-zinc-900">월별 재인입율 추이 (${rcWindowKey === "7d" ? "7일" : "3일"} 기준)</h3>
-                <p class="text-[11px] text-zinc-400">2026-07 이후 전 채널 100% 고객 식별 구간</p>
+                <p class="text-[11px] text-zinc-400">2026년 전 월 100% 고객 식별 기준</p>
               </div>
             </div>
             <div class="h-64 relative">
@@ -312,7 +380,7 @@
           <div class="xl:col-span-5 rounded-2xl bg-white p-5 border border-black/5 shadow-sm">
             <div class="mb-3">
               <h3 class="text-sm font-bold text-zinc-900">채널 이동 경로 TOP (실질 재인입 기준)</h3>
-              <p class="text-[11px] text-zinc-400">직전 채널 → 재인입 채널 (교차 채널 이동 포함)</p>
+              <p class="text-[11px] text-zinc-400">직전 채널 → 재인입 채널 (빨간 막대: 교차 채널 이동)</p>
             </div>
             <div class="h-64 relative">
               <canvas id="rcTransCanvas"></canvas>
@@ -323,7 +391,7 @@
         <!-- 원인 유형 TOP 10 + 제휴사별 재인입 현황 -->
         <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
           <div class="xl:col-span-7 rounded-2xl bg-white p-5 border border-black/5 shadow-sm">
-            <h3 class="text-sm font-bold text-zinc-900 mb-3">실질 재인입 주요 상담 유형(태그) TOP 10</h3>
+            <h3 class="text-sm font-bold text-zinc-900 mb-3">실질 재인입 주요 상담 유형(태그) TOP 10 (2026년 누적)</h3>
             <div class="space-y-2.5">
               ${topTagsHtml || '<p class="text-xs text-zinc-400">데이터 없음</p>'}
             </div>
@@ -355,7 +423,7 @@
         <div class="rounded-2xl bg-white p-5 border border-black/5 shadow-sm">
           <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-4">
             <div>
-              <h3 class="text-sm font-bold text-zinc-900">📋 재인입 건별 상세 검증 리스트</h3>
+              <h3 class="text-sm font-bold text-zinc-900">📋 재인입 건별 상세 검증 리스트 (${esc(ctx.periodLabel)})</h3>
               <p class="text-[11px] text-zinc-400">직전 상담 조치내용과 재인입 문의내용을 비교해 원인을 바로 확인할 수 있습니다.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -388,20 +456,18 @@
     // 이벤트 바인딩
     const btn7 = document.getElementById("rcWin7d");
     const btn3 = document.getElementById("rcWin3d");
-    const selM = document.getElementById("rcMonthSel");
     const selC = document.getElementById("rcCatSel");
     const selCh = document.getElementById("rcChSel");
     const inpS = document.getElementById("rcSearchInp");
 
     if (btn7) btn7.addEventListener("click", () => { rcWindowKey = "7d"; renderRecontact(); });
     if (btn3) btn3.addEventListener("click", () => { rcWindowKey = "3d"; renderRecontact(); });
-    if (selM) selM.addEventListener("change", (e) => { rcMonthFilter = e.target.value; renderRecontact(); });
-    if (selC) selC.addEventListener("change", (e) => { rcCatFilter = e.target.value; renderCasesTable(winData); });
-    if (selCh) selCh.addEventListener("change", (e) => { rcChannelFilter = e.target.value; renderCasesTable(winData); });
-    if (inpS) inpS.addEventListener("input", (e) => { rcSearchQuery = e.target.value; renderCasesTable(winData); });
+    if (selC) selC.addEventListener("change", (e) => { rcCatFilter = e.target.value; renderCasesTable(winData, ctx); });
+    if (selCh) selCh.addEventListener("change", (e) => { rcChannelFilter = e.target.value; renderCasesTable(winData, ctx); });
+    if (inpS) inpS.addEventListener("input", (e) => { rcSearchQuery = e.target.value; renderCasesTable(winData, ctx); });
 
     renderCharts(winData);
-    renderCasesTable(winData);
+    renderCasesTable(winData, ctx);
   }
 
   function renderCharts(winData) {
@@ -515,13 +581,13 @@
     }
   }
 
-  function renderCasesTable(winData) {
+  function renderCasesTable(winData, ctx) {
     const wrap = document.getElementById("rcCasesWrap");
     if (!wrap) return;
 
     const q = (rcSearchQuery || "").trim().toLowerCase();
     const list = (winData.cases || []).filter((c) => {
-      if (rcMonthFilter !== "all" && rcMonthFilter !== "full_omni" && c.month !== rcMonthFilter) return false;
+      if (ctx && typeof ctx.matchCase === "function" && !ctx.matchCase(c)) return false;
       if (rcCatFilter === "real_all") {
         if (c.category !== "simple_callback" && c.category !== "other_answered") return false;
       } else if (rcCatFilter !== "all" && c.category !== rcCatFilter) {
@@ -538,7 +604,7 @@
 
     const shown = list.slice(0, 80);
     if (!shown.length) {
-      wrap.innerHTML = `<div class="py-8 text-center text-xs text-zinc-400">조건에 해당하는 재인입 케이스가 없습니다.</div>`;
+      wrap.innerHTML = `<div class="py-8 text-center text-xs text-zinc-400">선택한 기간 및 조건에 해당하는 재인입 케이스가 없습니다.</div>`;
       return;
     }
 
