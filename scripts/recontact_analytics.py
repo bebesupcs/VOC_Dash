@@ -48,11 +48,23 @@ ORDER_PAYMENT_KEYWORDS = [
     "입금확인", "입금 확인", "입금안내", "입금 안내", "가상계좌", "계좌번호", "무통장", "알리고"
 ]
 
-# 핵심 하이라이트: 단순 확인 후 재안내 약속
+# 정상 프로세스 제외 3: 사진·송장·미확인 정보 요청 회신 & 챗봇/채팅링크 전환
+INFO_PHOTO_PREV_KEYWORDS = [
+    "채팅상담 링크", "링크 문자 발송", "사진 요청", "사진요청", "사진 전달", "사진전달",
+    "사진 첨부", "사진첨부", "송장 사진", "운송장 사진", "위탁이미지", "확인 후 회신 부탁",
+    "회신 부탁", "전달 부탁", "보내주시면", "첨부 부탁", "서류 전달", "주문번호 전달",
+    "이미지 전달", "캡처"
+]
+INFO_PHOTO_CURR_KEYWORDS = [
+    "사진 전달", "사진전달", "사진 첨부", "사진첨부", "사진 보냅", "사진보냅",
+    "서류 보냈", "운송장 사진", "송장 사진", "캡처"
+]
+
+# 핵심 하이라이트: 단순 확인 후 재안내 약속 (상담사가 확인 후 연락하기로 한 건)
 SIMPLE_CALLBACK_KEYWORDS = [
     "확인 후 연락", "확인후 연락", "확인 후 재연락", "확인후 재연락",
     "확인 후 안내", "확인후 안내", "확인 후 재안내", "확인후 재안내",
-    "확인 후 회신", "확인후 회신", "확인 후 문자", "확인후 문자",
+    "확인 후 문자", "확인후 문자",
     "확인 예정", "확인예정", "재연락 예정", "재연락예정", "재안내 예정", "재안내예정",
     "다시 연락", "추후 안내", "추후 연락", "확인해보고", "확인하고 연락", "유관부서 확인"
 ]
@@ -106,7 +118,7 @@ def _mask_name(name):
     return s
 
 
-def _classify_pair(prev, curr):
+def _classify_pair(prev, curr, diff_hours=0.0):
     # 1. 부재/미응대/인입후끊김/상담시간외 후 재인입
     if (
         prev["is_missed"]
@@ -119,21 +131,29 @@ def _classify_pair(prev, curr):
     prev_text = f"{prev['action']} {prev['note']} {prev['desc']}"
     curr_text = f"{curr['action']} {curr['note']} {curr['desc']}"
 
-    # 2. 정상 프로세스 제외 ①: 회수·수거·검수·시일소요 안내 + 사진첨부용 채팅링크 전환
+    # 2. 정상 프로세스 제외 ①: 사진·송장·미확인 정보 요청 회신 & 챗봇/채팅링크 전환
+    if "챗봇전환" in prev["tags"]:
+        return "excluded_info_photo"
+    if "ALF 상담" in prev_text and diff_hours <= 1.0:
+        return "excluded_info_photo"
+    if any(k in prev_text for k in INFO_PHOTO_PREV_KEYWORDS):
+        return "excluded_info_photo"
+    if diff_hours <= 24.0 and any(k in curr_text for k in INFO_PHOTO_CURR_KEYWORDS):
+        return "excluded_info_photo"
+
+    # 3. 정상 프로세스 제외 ②: 회수·수거·검수·시일소요 안내
     if any(k in prev_text for k in WAIT_PROCESS_KEYWORDS):
         return "excluded_wait_process"
-    if "채팅상담 링크" in prev_text and curr["channel"] == "채팅":
-        return "excluded_wait_process"
 
-    # 3. 정상 프로세스 제외 ②: 전화주문·입금확인 정상 흐름
+    # 4. 정상 프로세스 제외 ③: 전화주문·입금확인 정상 흐름
     if "전화주문" in prev["tags"] or any(k in prev_text for k in ORDER_PAYMENT_KEYWORDS) or any(k in curr_text for k in ORDER_PAYMENT_KEYWORDS):
         return "excluded_order_payment"
 
-    # 4. ★ 핵심 하이라이트: 단순 확인 후 재안내 약속 재인입
+    # 5. ★ 핵심 하이라이트: 단순 확인 후 재안내 약속 재인입
     if any(k in prev_text for k in SIMPLE_CALLBACK_KEYWORDS):
         return "simple_callback"
 
-    # 5. 기타 응대 후 실질 재인입
+    # 6. 기타 응대 후 실질 재인입
     return "other_answered"
 
 
@@ -329,6 +349,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                 "raw_recontact": 0,
                 "excluded_wait_process": 0,
                 "excluded_order_payment": 0,
+                "excluded_info_photo": 0,
                 "missed_or_drop": 0,
                 "simple_callback": 0,
                 "other_answered": 0,
@@ -389,13 +410,15 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                     partner_names[curr["name"] or curr["from_number"] or "기타제휴사"] += 1
                     continue
 
-                cat = _classify_pair(prev, curr)
+                cat = _classify_pair(prev, curr, diff.total_seconds() / 3600.0)
                 for b in targets:
                     b["raw_recontact"] += 1
                     if cat == "excluded_wait_process":
                         b["excluded_wait_process"] += 1
                     elif cat == "excluded_order_payment":
                         b["excluded_order_payment"] += 1
+                    elif cat == "excluded_info_photo":
+                        b["excluded_info_photo"] += 1
                     elif cat == "missed_or_drop":
                         b["missed_or_drop"] += 1
                         b["adj_total_recontact"] += 1
@@ -421,7 +444,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                         top_tags_simple[tag_label] += 1
 
                 # 상세 드릴다운용 케이스 저장 (핵심 관리 대상 + 제외 대상 일부)
-                if cat in ("simple_callback", "other_answered", "missed_or_drop", "excluded_wait_process", "excluded_order_payment"):
+                if cat in ("simple_callback", "other_answered", "missed_or_drop", "excluded_wait_process", "excluded_order_payment", "excluded_info_photo"):
                     cases_list.append({
                         "dt": curr["dt_str"],
                         "month": m,
@@ -443,7 +466,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             denom = b["customer_identifiable"] if b["customer_identifiable"] > 0 else b["customer_total"]
             b["coverage_pct"] = round(b["customer_identifiable"] / b["customer_total"] * 100, 1) if b["customer_total"] > 0 else 0.0
             b["raw_rate"] = round(b["raw_recontact"] / denom * 100, 2) if denom > 0 else 0.0
-            b["excluded_total"] = b["excluded_wait_process"] + b["excluded_order_payment"]
+            b["excluded_total"] = b["excluded_wait_process"] + b["excluded_order_payment"] + b["excluded_info_photo"]
             b["excluded_rate"] = round(b["excluded_total"] / denom * 100, 2) if denom > 0 else 0.0
             b["missed_rate"] = round(b["missed_or_drop"] / denom * 100, 2) if denom > 0 else 0.0
             b["real_rate"] = round(b["real_recontact"] / denom * 100, 2) if denom > 0 else 0.0
@@ -512,7 +535,7 @@ if __name__ == "__main__":
         print(f"\n==================== [{wk} 기준 | 전 채널 통합 (2026년)] ====================")
         print(f"전체 인바운드: {s['total_inbound']:,}건 | 일반고객: {s['customer_total']:,}건 (식별가능: {s['customer_identifiable']:,}건, {s['coverage_pct']}%) | 제휴사: {s['partner_total']:,}건")
         print(f"  [제휴사/택배/업체 재인입 (별도표시)]: {s['partner_recontact']:,}건 ({s['partner_recontact_rate']}%)")
-        print(f"  [정상 프로세스 제외]: {s['excluded_total']:,}건 ({s['excluded_rate']}%) = 회수/시일소요 {s['excluded_wait_process']:,}건 + 전화주문/입금 {s['excluded_order_payment']:,}건")
+        print(f"  [정상 프로세스 제외]: {s['excluded_total']:,}건 ({s['excluded_rate']}%) = 회수/시일소요 {s['excluded_wait_process']:,}건 + 사진/정보요청·전환 {s['excluded_info_photo']:,}건 + 전화주문/입금 {s['excluded_order_payment']:,}건")
         print(f"  ★ 부재/미응대/끊김 후 재인입: {s['missed_or_drop']:,}건 ({s['missed_rate']}%)")
         print(f"  ★ 응대 완료 후 실질 재인입: {s['real_recontact']:,}건 ({s['real_rate']}%)")
         print(f"     ├─ 단순 확인 후 재안내 약속: {s['simple_callback']:,}건 ({s['simple_callback_rate']}%)")

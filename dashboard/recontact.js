@@ -30,6 +30,10 @@
       label: "[제외] 전화주문·입금",
       badge: "bg-teal-50 text-teal-700 border border-teal-200",
     },
+    excluded_info_photo: {
+      label: "[제외] 사진·정보요청/전환",
+      badge: "bg-sky-50 text-sky-700 border border-sky-200",
+    },
   };
 
   function esc(str) {
@@ -58,6 +62,7 @@
         raw_recontact: 0,
         excluded_wait_process: 0,
         excluded_order_payment: 0,
+        excluded_info_photo: 0,
         missed_or_drop: 0,
         simple_callback: 0,
         other_answered: 0,
@@ -74,7 +79,7 @@
       });
       const denom = acc.customer_identifiable || acc.customer_total || 1;
       acc.coverage_pct = acc.customer_total ? +(acc.customer_identifiable / acc.customer_total * 100).toFixed(1) : 0;
-      acc.excluded_total = acc.excluded_wait_process + acc.excluded_order_payment;
+      acc.excluded_total = acc.excluded_wait_process + acc.excluded_order_payment + acc.excluded_info_photo;
       acc.excluded_rate = +(acc.excluded_total / denom * 100).toFixed(2);
       acc.missed_rate = +(acc.missed_or_drop / denom * 100).toFixed(2);
       acc.real_rate = +(acc.real_recontact / denom * 100).toFixed(2);
@@ -211,7 +216,7 @@
           <!-- 기준 요약 배너 -->
           <div class="mt-3 pt-3 border-t border-black/5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11px] text-zinc-500">
             <span>📌 <strong>일반 고객 모수</strong>: ${fmtNum(s.customer_total)}건 (고객 식별 ${fmtNum(s.customer_identifiable)}건 / ${s.coverage_pct}%)</span>
-            <span>🚫 <strong>정상 프로세스 제외</strong>: 회수·수거·시일소요 ${fmtNum(s.excluded_wait_process)}건 + 전화주문·입금확인 ${fmtNum(s.excluded_order_payment)}건</span>
+            <span>🚫 <strong>정상 프로세스 제외</strong>: 회수·시일소요 ${fmtNum(s.excluded_wait_process)}건 + 사진·정보요청/전환 ${fmtNum(s.excluded_info_photo)}건 + 전화주문·입금 ${fmtNum(s.excluded_order_payment)}건</span>
             <span>🏢 <strong>제휴사·택배·업체(별도)</strong>: 총 접수 ${fmtNum(s.partner_total)}건 중 재인입 ${fmtNum(s.partner_recontact)}건 (${s.partner_recontact_rate}%)</span>
           </div>
         </div>
@@ -269,6 +274,10 @@
               <div class="flex justify-between">
                 <span class="text-zinc-600">회수·시일소요 제외</span>
                 <strong class="text-emerald-700">${fmtNum(s.excluded_wait_process)}건</strong>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-zinc-600">사진·정보요청/전환</span>
+                <strong class="text-sky-700">${fmtNum(s.excluded_info_photo)}건</strong>
               </div>
               <div class="flex justify-between">
                 <span class="text-zinc-600">전화주문·입금 제외</span>
@@ -357,6 +366,7 @@
                 <option value="other_answered" ${rcCatFilter === "other_answered" ? "selected" : ""}>기타 응대후 재인입</option>
                 <option value="missed_or_drop" ${rcCatFilter === "missed_or_drop" ? "selected" : ""}>부재/미응대/시간외</option>
                 <option value="excluded_wait_process" ${rcCatFilter === "excluded_wait_process" ? "selected" : ""}>[제외] 회수·시일소요</option>
+                <option value="excluded_info_photo" ${rcCatFilter === "excluded_info_photo" ? "selected" : ""}>[제외] 사진·정보요청/전환</option>
                 <option value="excluded_order_payment" ${rcCatFilter === "excluded_order_payment" ? "selected" : ""}>[제외] 전화주문·입금</option>
               </select>
               <select id="rcChSel" class="rounded-lg border border-black/10 bg-white px-2.5 py-1.5 text-xs text-zinc-700">
