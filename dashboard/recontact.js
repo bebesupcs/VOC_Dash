@@ -217,18 +217,19 @@
          </div>`
       : "";
 
-    // 채널별 비교 뱃지 (2026년 누적)
+    // 채널별 비교 뱃지 (2026년 누적 — 클릭 시 하단 채널 필터 자동 적용)
     const chOrder = ["전화", "채팅", "네이버톡톡"];
     const chCardsHtml = chOrder
       .map((ch) => {
         const b = winData.by_channel && winData.by_channel[ch];
         if (!b) return "";
         const icon = ch === "전화" ? "📞" : ch === "채팅" ? "💬" : "🟢";
+        const isChActive = rcChannelFilter === ch;
         return `
-          <div class="rounded-xl bg-zinc-50 border border-black/5 p-3">
+          <div data-rc-ch="${ch}" class="rc-ch-card cursor-pointer rounded-xl p-3 transition hover:shadow-md hover:-translate-y-0.5 ${isChActive ? "bg-teal-50/70 border-2 border-teal-600 shadow-sm" : "bg-zinc-50 border border-black/5 hover:border-teal-400"}">
             <div class="flex items-center justify-between mb-1">
               <span class="text-xs font-bold text-zinc-700">${icon} ${ch}</span>
-              <span class="text-[11px] text-zinc-400">식별 ${fmtNum(b.customer_identifiable)}건</span>
+              <span class="text-[11px] text-zinc-400">식별 ${fmtNum(b.customer_identifiable)}건 · 클릭 필터</span>
             </div>
             <div class="flex items-baseline gap-2">
               <span class="text-lg font-extrabold text-teal-700">${b.real_rate}%</span>
@@ -332,11 +333,14 @@
           </div>
         </div>
 
-        <!-- A안 핵심 KPI 카드 5개 -->
+        <!-- A안 핵심 KPI 카드 5개 (클릭 시 하단 상세 필터 자동 적용) -->
         <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3.5">
           <!-- 1. 응대 완료 후 실질 재인입율 -->
-          <div class="rounded-2xl bg-white p-4 border-2 border-teal-600/30 shadow-sm">
-            <div class="text-[11px] font-bold text-teal-700 uppercase tracking-wide">★ 응대 완료 후 실질 재인입율</div>
+          <div data-rc-cat="real_all" class="rc-kpi-card cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md hover:-translate-y-0.5 ${rcCatFilter === "real_all" ? "border-2 border-teal-600 ring-2 ring-teal-500/20" : "border-2 border-teal-600/30 hover:border-teal-600"}">
+            <div class="flex items-center justify-between">
+              <div class="text-[11px] font-bold text-teal-700 uppercase tracking-wide">★ 응대 완료 후 실질 재인입율</div>
+              <span class="text-[10px] text-teal-600/70">클릭 ▾</span>
+            </div>
             <div class="mt-2 flex items-baseline gap-2">
               <span class="text-2xl font-black text-teal-800">${s.real_rate}%</span>
               <span class="text-xs font-semibold text-zinc-500">${fmtNum(s.real_recontact)}건</span>
@@ -345,8 +349,11 @@
           </div>
 
           <!-- 2. 단순 확인 후 재안내 약속 (하이라이트) -->
-          <div class="rounded-2xl bg-rose-50/70 p-4 border-2 border-rose-300/70 shadow-sm">
-            <div class="text-[11px] font-bold text-rose-700 uppercase tracking-wide">★ 단순 확인 후 재안내 약속</div>
+          <div data-rc-cat="simple_callback" class="rc-kpi-card cursor-pointer rounded-2xl bg-rose-50/70 p-4 shadow-sm transition hover:shadow-md hover:-translate-y-0.5 ${rcCatFilter === "simple_callback" ? "border-2 border-rose-600 ring-2 ring-rose-500/20" : "border-2 border-rose-300/70 hover:border-rose-500"}">
+            <div class="flex items-center justify-between">
+              <div class="text-[11px] font-bold text-rose-700 uppercase tracking-wide">★ 단순 확인 후 재안내 약속</div>
+              <span class="text-[10px] text-rose-600/70">클릭 ▾</span>
+            </div>
             <div class="mt-2 flex items-baseline gap-2">
               <span class="text-2xl font-black text-rose-700">${s.simple_callback_rate}%</span>
               <span class="text-xs font-semibold text-rose-600">${fmtNum(s.simple_callback)}건</span>
@@ -355,8 +362,11 @@
           </div>
 
           <!-- 3. 부재/미응대/시간외 후 재인입 (A안 분리) -->
-          <div class="rounded-2xl bg-white p-4 border border-black/5 shadow-sm">
-            <div class="text-[11px] font-bold text-slate-600 uppercase tracking-wide">부재·미응대·시간외 재인입</div>
+          <div data-rc-cat="missed_or_drop" class="rc-kpi-card cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md hover:-translate-y-0.5 ${rcCatFilter === "missed_or_drop" ? "border-2 border-slate-700 ring-2 ring-slate-500/20" : "border border-black/5 hover:border-slate-400"}">
+            <div class="flex items-center justify-between">
+              <div class="text-[11px] font-bold text-slate-600 uppercase tracking-wide">부재·미응대·시간외 재인입</div>
+              <span class="text-[10px] text-slate-400">클릭 ▾</span>
+            </div>
             <div class="mt-2 flex items-baseline gap-2">
               <span class="text-2xl font-black text-slate-800">${s.missed_rate}%</span>
               <span class="text-xs font-semibold text-zinc-500">${fmtNum(s.missed_or_drop)}건</span>
@@ -365,8 +375,11 @@
           </div>
 
           <!-- 4. 조정 전체 재인입율 -->
-          <div class="rounded-2xl bg-white p-4 border border-black/5 shadow-sm">
-            <div class="text-[11px] font-bold text-zinc-500 uppercase tracking-wide">조정 전체 재인입 (부재+실질)</div>
+          <div data-rc-cat="adj_all" class="rc-kpi-card cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md hover:-translate-y-0.5 ${rcCatFilter === "adj_all" ? "border-2 border-zinc-800 ring-2 ring-zinc-500/20" : "border border-black/5 hover:border-zinc-400"}">
+            <div class="flex items-center justify-between">
+              <div class="text-[11px] font-bold text-zinc-500 uppercase tracking-wide">조정 전체 재인입 (부재+실질)</div>
+              <span class="text-[10px] text-zinc-400">클릭 ▾</span>
+            </div>
             <div class="mt-2 flex items-baseline gap-2">
               <span class="text-2xl font-black text-zinc-900">${s.adj_total_rate}%</span>
               <span class="text-xs font-semibold text-zinc-500">${fmtNum(s.adj_total_recontact)}건</span>
@@ -374,25 +387,33 @@
             <div class="mt-1.5 text-[11px] text-zinc-500">정상 프로세스·발신회신 제외 총합</div>
           </div>
 
-          <!-- 5. 제외 및 제휴사 별도 모니터링 -->
+          <!-- 5. 제외 및 제휴사 별도 모니터링 (항목별 클릭 필터) -->
           <div class="rounded-2xl bg-indigo-50/50 p-4 border border-indigo-200/70 shadow-sm">
             <div class="text-[11px] font-bold text-indigo-700 uppercase tracking-wide">제외 · 제휴사 별도 현황</div>
-            <div class="mt-1.5 space-y-0.5 text-[11px]">
+            <div class="mt-1.5 space-y-1 text-[11px]">
               <div class="flex justify-between">
                 <span class="text-zinc-600">제휴사/택배 재인입</span>
                 <strong class="text-indigo-800">${fmtNum(s.partner_recontact)}건</strong>
               </div>
-              <div class="flex justify-between">
-                <span class="text-zinc-600">당사발신 / IVR·AI이관</span>
-                <strong class="text-violet-700">${fmtNum(s.excluded_outbound_callback)} / ${fmtNum(s.excluded_bot_ivr)}건</strong>
+              <div class="flex justify-between items-center gap-1">
+                <span class="text-zinc-600">당사발신 / IVR·AI</span>
+                <span>
+                  <button type="button" data-rc-cat="excluded_outbound_callback" class="rc-kpi-card underline decoration-dotted font-bold text-indigo-700 hover:text-indigo-900">${fmtNum(s.excluded_outbound_callback)}</button>
+                  <span class="text-zinc-400">/</span>
+                  <button type="button" data-rc-cat="excluded_bot_ivr" class="rc-kpi-card underline decoration-dotted font-bold text-violet-700 hover:text-violet-900">${fmtNum(s.excluded_bot_ivr)}건</button>
+                </span>
               </div>
-              <div class="flex justify-between">
+              <div class="flex justify-between items-center">
                 <span class="text-zinc-600">사진·정보요청/전환</span>
-                <strong class="text-sky-700">${fmtNum(s.excluded_info_photo)}건</strong>
+                <button type="button" data-rc-cat="excluded_info_photo" class="rc-kpi-card underline decoration-dotted font-bold text-sky-700 hover:text-sky-900">${fmtNum(s.excluded_info_photo)}건</button>
               </div>
-              <div class="flex justify-between">
+              <div class="flex justify-between items-center gap-1">
                 <span class="text-zinc-600">회수·시일 / 전화주문</span>
-                <strong class="text-emerald-700">${fmtNum(s.excluded_wait_process)} / ${fmtNum(s.excluded_order_payment)}건</strong>
+                <span>
+                  <button type="button" data-rc-cat="excluded_wait_process" class="rc-kpi-card underline decoration-dotted font-bold text-emerald-700 hover:text-emerald-900">${fmtNum(s.excluded_wait_process)}</button>
+                  <span class="text-zinc-400">/</span>
+                  <button type="button" data-rc-cat="excluded_order_payment" class="rc-kpi-card underline decoration-dotted font-bold text-teal-700 hover:text-teal-900">${fmtNum(s.excluded_order_payment)}건</button>
+                </span>
               </div>
             </div>
           </div>
@@ -463,7 +484,7 @@
         </div>
 
         <!-- 건별 상세 드릴다운 테이블 -->
-        <div class="rounded-2xl bg-white p-5 border border-black/5 shadow-sm">
+        <div id="rcCasesSection" class="rounded-2xl bg-white p-5 border border-black/5 shadow-sm">
           <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-4">
             <div>
               <h3 class="text-sm font-bold text-zinc-900">📋 재인입 건별 상세 검증 리스트 (${esc(ctx.periodLabel)})</h3>
@@ -472,9 +493,10 @@
             <div class="flex flex-wrap items-center gap-2">
               <select id="rcCatSel" class="rounded-lg border border-black/10 bg-white px-2.5 py-1.5 text-xs text-zinc-700">
                 <option value="all" ${rcCatFilter === "all" ? "selected" : ""}>전체 분류</option>
+                <option value="adj_all" ${rcCatFilter === "adj_all" ? "selected" : ""}>조정 전체 (부재+실질)</option>
+                <option value="real_all" ${rcCatFilter === "real_all" ? "selected" : ""}>실질 재인입 전체 (단순확인+재오픈+기타)</option>
                 <option value="simple_callback" ${rcCatFilter === "simple_callback" ? "selected" : ""}>★ 단순확인 약속만</option>
                 <option value="chat_reopen" ${rcCatFilter === "chat_reopen" ? "selected" : ""}>💬 동일창 재오픈만</option>
-                <option value="real_all" ${rcCatFilter === "real_all" ? "selected" : ""}>실질 재인입 전체 (단순확인+재오픈+기타)</option>
                 <option value="other_answered" ${rcCatFilter === "other_answered" ? "selected" : ""}>기타 응대후 재인입</option>
                 <option value="missed_or_drop" ${rcCatFilter === "missed_or_drop" ? "selected" : ""}>부재/미응대/시간외</option>
                 <option value="excluded_outbound_callback" ${rcCatFilter === "excluded_outbound_callback" ? "selected" : ""}>[제외] 당사발신 부재회신</option>
@@ -512,10 +534,33 @@
 
     if (btn7) btn7.addEventListener("click", () => { rcWindowKey = "7d"; renderRecontact(); });
     if (btn3) btn3.addEventListener("click", () => { rcWindowKey = "3d"; renderRecontact(); });
-    if (selC) selC.addEventListener("change", (e) => { rcCatFilter = e.target.value; renderCasesTable(winData, ctx); });
-    if (selCh) selCh.addEventListener("change", (e) => { rcChannelFilter = e.target.value; renderCasesTable(winData, ctx); });
+    if (selC) selC.addEventListener("change", (e) => { rcCatFilter = e.target.value; renderRecontact(); });
+    if (selCh) selCh.addEventListener("change", (e) => { rcChannelFilter = e.target.value; renderRecontact(); });
     if (selAg) selAg.addEventListener("change", (e) => { rcAgentFilter = e.target.value; renderCasesTable(winData, ctx); });
     if (inpS) inpS.addEventListener("input", (e) => { rcSearchQuery = e.target.value; renderCasesTable(winData, ctx); });
+
+    // 상단 KPI 카드 클릭 -> 하단 분류 필터 자동 적용 + 부드러운 스크롤
+    root.querySelectorAll(".rc-kpi-card[data-rc-cat]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const targetCat = el.getAttribute("data-rc-cat");
+        rcCatFilter = rcCatFilter === targetCat ? "all" : targetCat;
+        renderRecontact();
+        const sec = document.getElementById("rcCasesSection");
+        if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+
+    // 채널별 카드 클릭 -> 하단 채널 필터 자동 적용 + 부드러운 스크롤
+    root.querySelectorAll(".rc-ch-card[data-rc-ch]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const targetCh = el.getAttribute("data-rc-ch");
+        rcChannelFilter = rcChannelFilter === targetCh ? "all" : targetCh;
+        renderRecontact();
+        const sec = document.getElementById("rcCasesSection");
+        if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
 
     renderCharts(winData);
     renderCasesTable(winData, ctx);
@@ -651,6 +696,8 @@
       if (ctx && typeof ctx.matchCase === "function" && !ctx.matchCase(c)) return false;
       if (rcCatFilter === "real_all") {
         if (c.category !== "simple_callback" && c.category !== "other_answered" && c.category !== "chat_reopen") return false;
+      } else if (rcCatFilter === "adj_all") {
+        if (c.category !== "simple_callback" && c.category !== "other_answered" && c.category !== "chat_reopen" && c.category !== "missed_or_drop") return false;
       } else if (rcCatFilter !== "all" && c.category !== rcCatFilter) {
         return false;
       }
