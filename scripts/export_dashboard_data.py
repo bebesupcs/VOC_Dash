@@ -1254,9 +1254,11 @@ def extract_dashboard_data(db_path, out_dir):
     # 5.5 옴니채널(전화+채팅+네이버톡톡) 재인입율 분석 데이터 생성
     recontact_analytics = {}
     try:
-        from recontact_analytics import compute_recontact_analytics
+        import importlib
+        import recontact_analytics as _rc_mod
+        importlib.reload(_rc_mod)
         conn_rc = sqlite3.connect(str(db_path))
-        recontact_analytics = compute_recontact_analytics(conn_rc, min_date="2026-01-01")
+        recontact_analytics = _rc_mod.compute_recontact_analytics(conn_rc, min_date="2026-01-01")
         conn_rc.close()
         s7 = recontact_analytics.get("windows", {}).get("7d", {}).get("summary", {})
         print(f"✓ 옴니채널 재인입 분석 완료 (7일 실질재인입: {s7.get('real_recontact', 0):,}건 / {s7.get('real_rate', 0)}%, 제휴사 제외: {s7.get('partner_recontact', 0):,}건)")
