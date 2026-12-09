@@ -41,6 +41,10 @@
       label: "[제외] 당사발신 부재회신",
       badge: "bg-indigo-50 text-indigo-700 border border-indigo-200",
     },
+    excluded_bot_ivr: {
+      label: "🤖 [제외] IVR·AI이관/동시",
+      badge: "bg-violet-50 text-violet-700 border border-violet-200",
+    },
   };
 
   function esc(str) {
@@ -67,6 +71,7 @@
       excluded_order_payment: 0,
       excluded_info_photo: 0,
       excluded_outbound_callback: 0,
+      excluded_bot_ivr: 0,
       missed_or_drop: 0,
       missed_burst_deduped: 0,
       simple_callback: 0,
@@ -82,7 +87,7 @@
   function finalizeBucket(acc) {
     const denom = acc.customer_identifiable || acc.customer_total || 0;
     acc.coverage_pct = acc.customer_total ? +(acc.customer_identifiable / acc.customer_total * 100).toFixed(1) : 0;
-    acc.excluded_total = (acc.excluded_wait_process || 0) + (acc.excluded_order_payment || 0) + (acc.excluded_info_photo || 0) + (acc.excluded_outbound_callback || 0);
+    acc.excluded_total = (acc.excluded_wait_process || 0) + (acc.excluded_order_payment || 0) + (acc.excluded_info_photo || 0) + (acc.excluded_outbound_callback || 0) + (acc.excluded_bot_ivr || 0);
     acc.excluded_rate = denom ? +(acc.excluded_total / denom * 100).toFixed(2) : 0;
     acc.missed_rate = denom ? +(acc.missed_or_drop / denom * 100).toFixed(2) : 0;
     acc.real_rate = denom ? +(acc.real_recontact / denom * 100).toFixed(2) : 0;
@@ -296,7 +301,7 @@
           <!-- 기준 요약 배너 -->
           <div class="mt-3 pt-3 border-t border-black/5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11px] text-zinc-500">
             <span>📌 <strong>일반 고객 모수</strong>: ${fmtNum(s.customer_total)}건 (식별 ${s.coverage_pct}%)</span>
-            <span>🚫 <strong>정상 프로세스 제외</strong>: 회수·시일 ${fmtNum(s.excluded_wait_process)} + 사진·정보요청 ${fmtNum(s.excluded_info_photo)} + 전화주문·입금 ${fmtNum(s.excluded_order_payment)} + 당사발신 부재회신 ${fmtNum(s.excluded_outbound_callback)}건</span>
+            <span>🚫 <strong>제외 합계(${fmtNum(s.excluded_total)}건)</strong>: 당사발신부재 ${fmtNum(s.excluded_outbound_callback)} · IVR/AI이관 ${fmtNum(s.excluded_bot_ivr)} · 사진/정보 ${fmtNum(s.excluded_info_photo)} · 회수/시일 ${fmtNum(s.excluded_wait_process)} · 전화주문 ${fmtNum(s.excluded_order_payment)}건</span>
             <span>🔁 <strong>30분 내 부재 연타 병합</strong>: ${fmtNum(s.missed_burst_deduped)}건 중복 제거</span>
           </div>
         </div>
@@ -352,8 +357,8 @@
                 <strong class="text-indigo-800">${fmtNum(s.partner_recontact)}건</strong>
               </div>
               <div class="flex justify-between">
-                <span class="text-zinc-600">당사발신 부재회신</span>
-                <strong class="text-indigo-600">${fmtNum(s.excluded_outbound_callback)}건</strong>
+                <span class="text-zinc-600">당사발신 / IVR·AI이관</span>
+                <strong class="text-violet-700">${fmtNum(s.excluded_outbound_callback)} / ${fmtNum(s.excluded_bot_ivr)}건</strong>
               </div>
               <div class="flex justify-between">
                 <span class="text-zinc-600">사진·정보요청/전환</span>
@@ -447,6 +452,7 @@
                 <option value="other_answered" ${rcCatFilter === "other_answered" ? "selected" : ""}>기타 응대후 재인입</option>
                 <option value="missed_or_drop" ${rcCatFilter === "missed_or_drop" ? "selected" : ""}>부재/미응대/시간외</option>
                 <option value="excluded_outbound_callback" ${rcCatFilter === "excluded_outbound_callback" ? "selected" : ""}>[제외] 당사발신 부재회신</option>
+                <option value="excluded_bot_ivr" ${rcCatFilter === "excluded_bot_ivr" ? "selected" : ""}>🤖 [제외] IVR·AI이관/동시진행</option>
                 <option value="excluded_wait_process" ${rcCatFilter === "excluded_wait_process" ? "selected" : ""}>[제외] 회수·시일소요</option>
                 <option value="excluded_info_photo" ${rcCatFilter === "excluded_info_photo" ? "selected" : ""}>[제외] 사진·정보요청/전환</option>
                 <option value="excluded_order_payment" ${rcCatFilter === "excluded_order_payment" ? "selected" : ""}>[제외] 전화주문·입금</option>
