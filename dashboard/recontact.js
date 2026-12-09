@@ -13,6 +13,10 @@
       label: "★ 단순확인 약속",
       badge: "bg-rose-100 text-rose-800 border border-rose-200 font-semibold",
     },
+    chat_reopen: {
+      label: "💬 동일창 재오픈",
+      badge: "bg-purple-100 text-purple-800 border border-purple-200 font-semibold",
+    },
     other_answered: {
       label: "기타 응대후 재인입",
       badge: "bg-amber-100 text-amber-800 border border-amber-200",
@@ -32,6 +36,10 @@
     excluded_info_photo: {
       label: "[제외] 사진·정보요청/전환",
       badge: "bg-sky-50 text-sky-700 border border-sky-200",
+    },
+    excluded_outbound_callback: {
+      label: "[제외] 당사발신 부재회신",
+      badge: "bg-indigo-50 text-indigo-700 border border-indigo-200",
     },
   };
 
@@ -58,8 +66,12 @@
       excluded_wait_process: 0,
       excluded_order_payment: 0,
       excluded_info_photo: 0,
+      excluded_outbound_callback: 0,
       missed_or_drop: 0,
+      missed_burst_deduped: 0,
       simple_callback: 0,
+      simple_callback_no_ob: 0,
+      chat_reopen: 0,
       other_answered: 0,
       real_recontact: 0,
       adj_total_recontact: 0,
@@ -70,7 +82,7 @@
   function finalizeBucket(acc) {
     const denom = acc.customer_identifiable || acc.customer_total || 0;
     acc.coverage_pct = acc.customer_total ? +(acc.customer_identifiable / acc.customer_total * 100).toFixed(1) : 0;
-    acc.excluded_total = (acc.excluded_wait_process || 0) + (acc.excluded_order_payment || 0) + (acc.excluded_info_photo || 0);
+    acc.excluded_total = (acc.excluded_wait_process || 0) + (acc.excluded_order_payment || 0) + (acc.excluded_info_photo || 0) + (acc.excluded_outbound_callback || 0);
     acc.excluded_rate = denom ? +(acc.excluded_total / denom * 100).toFixed(2) : 0;
     acc.missed_rate = denom ? +(acc.missed_or_drop / denom * 100).toFixed(2) : 0;
     acc.real_rate = denom ? +(acc.real_recontact / denom * 100).toFixed(2) : 0;
@@ -283,9 +295,9 @@
 
           <!-- 기준 요약 배너 -->
           <div class="mt-3 pt-3 border-t border-black/5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11px] text-zinc-500">
-            <span>📌 <strong>일반 고객 모수</strong>: ${fmtNum(s.customer_total)}건 (고객 식별 ${fmtNum(s.customer_identifiable)}건 / ${s.coverage_pct}%)</span>
-            <span>🚫 <strong>정상 프로세스 제외</strong>: 회수·시일소요 ${fmtNum(s.excluded_wait_process)}건 + 사진·정보요청/전환 ${fmtNum(s.excluded_info_photo)}건 + 전화주문·입금 ${fmtNum(s.excluded_order_payment)}건</span>
-            <span>🏢 <strong>제휴사·택배·업체(별도)</strong>: 총 접수 ${fmtNum(s.partner_total)}건 중 재인입 ${fmtNum(s.partner_recontact)}건 (${s.partner_recontact_rate}%)</span>
+            <span>📌 <strong>일반 고객 모수</strong>: ${fmtNum(s.customer_total)}건 (식별 ${s.coverage_pct}%)</span>
+            <span>🚫 <strong>정상 프로세스 제외</strong>: 회수·시일 ${fmtNum(s.excluded_wait_process)} + 사진·정보요청 ${fmtNum(s.excluded_info_photo)} + 전화주문·입금 ${fmtNum(s.excluded_order_payment)} + 당사발신 부재회신 ${fmtNum(s.excluded_outbound_callback)}건</span>
+            <span>🔁 <strong>30분 내 부재 연타 병합</strong>: ${fmtNum(s.missed_burst_deduped)}건 중복 제거</span>
           </div>
         </div>
 
@@ -298,7 +310,7 @@
               <span class="text-2xl font-black text-teal-800">${s.real_rate}%</span>
               <span class="text-xs font-semibold text-zinc-500">${fmtNum(s.real_recontact)}건</span>
             </div>
-            <div class="mt-1.5 text-[11px] text-zinc-500">정상 프로세스·부재·제휴사 모두 제외</div>
+            <div class="mt-1.5 text-[11px] text-zinc-500">동일창 재오픈 <strong class="text-purple-700">${fmtNum(s.chat_reopen)}건</strong> 포함</div>
           </div>
 
           <!-- 2. 단순 확인 후 재안내 약속 (하이라이트) -->
@@ -308,7 +320,7 @@
               <span class="text-2xl font-black text-rose-700">${s.simple_callback_rate}%</span>
               <span class="text-xs font-semibold text-rose-600">${fmtNum(s.simple_callback)}건</span>
             </div>
-            <div class="mt-1.5 text-[11px] text-rose-700/80">"확인 후 안내/재연락" 약속 후 재인입</div>
+            <div class="mt-1.5 text-[11px] text-rose-700/90">이 중 당사 미발신(콜백지연) <strong>${fmtNum(s.simple_callback_no_ob)}건</strong></div>
           </div>
 
           <!-- 3. 부재/미응대/시간외 후 재인입 (A안 분리) -->
@@ -318,7 +330,7 @@
               <span class="text-2xl font-black text-slate-800">${s.missed_rate}%</span>
               <span class="text-xs font-semibold text-zinc-500">${fmtNum(s.missed_or_drop)}건</span>
             </div>
-            <div class="mt-1.5 text-[11px] text-zinc-500">연결 실패·인입후끊김·시간외 재시도</div>
+            <div class="mt-1.5 text-[11px] text-zinc-500">30분 연타 ${fmtNum(s.missed_burst_deduped)}건 병합 제거됨</div>
           </div>
 
           <!-- 4. 조정 전체 재인입율 -->
@@ -328,28 +340,28 @@
               <span class="text-2xl font-black text-zinc-900">${s.adj_total_rate}%</span>
               <span class="text-xs font-semibold text-zinc-500">${fmtNum(s.adj_total_recontact)}건</span>
             </div>
-            <div class="mt-1.5 text-[11px] text-zinc-500">정상 프로세스 제외 후 총 재인입</div>
+            <div class="mt-1.5 text-[11px] text-zinc-500">정상 프로세스·발신회신 제외 총합</div>
           </div>
 
           <!-- 5. 제외 및 제휴사 별도 모니터링 -->
           <div class="rounded-2xl bg-indigo-50/50 p-4 border border-indigo-200/70 shadow-sm">
             <div class="text-[11px] font-bold text-indigo-700 uppercase tracking-wide">제외 · 제휴사 별도 현황</div>
-            <div class="mt-2 space-y-1 text-xs">
+            <div class="mt-1.5 space-y-0.5 text-[11px]">
               <div class="flex justify-between">
                 <span class="text-zinc-600">제휴사/택배 재인입</span>
                 <strong class="text-indigo-800">${fmtNum(s.partner_recontact)}건</strong>
               </div>
               <div class="flex justify-between">
-                <span class="text-zinc-600">회수·시일소요 제외</span>
-                <strong class="text-emerald-700">${fmtNum(s.excluded_wait_process)}건</strong>
+                <span class="text-zinc-600">당사발신 부재회신</span>
+                <strong class="text-indigo-600">${fmtNum(s.excluded_outbound_callback)}건</strong>
               </div>
               <div class="flex justify-between">
                 <span class="text-zinc-600">사진·정보요청/전환</span>
                 <strong class="text-sky-700">${fmtNum(s.excluded_info_photo)}건</strong>
               </div>
               <div class="flex justify-between">
-                <span class="text-zinc-600">전화주문·입금 제외</span>
-                <strong class="text-teal-700">${fmtNum(s.excluded_order_payment)}건</strong>
+                <span class="text-zinc-600">회수·시일 / 전화주문</span>
+                <strong class="text-emerald-700">${fmtNum(s.excluded_wait_process)} / ${fmtNum(s.excluded_order_payment)}건</strong>
               </div>
             </div>
           </div>
@@ -430,9 +442,11 @@
               <select id="rcCatSel" class="rounded-lg border border-black/10 bg-white px-2.5 py-1.5 text-xs text-zinc-700">
                 <option value="all" ${rcCatFilter === "all" ? "selected" : ""}>전체 분류</option>
                 <option value="simple_callback" ${rcCatFilter === "simple_callback" ? "selected" : ""}>★ 단순확인 약속만</option>
-                <option value="real_all" ${rcCatFilter === "real_all" ? "selected" : ""}>실질 재인입 전체 (단순확인+기타)</option>
+                <option value="chat_reopen" ${rcCatFilter === "chat_reopen" ? "selected" : ""}>💬 동일창 재오픈만</option>
+                <option value="real_all" ${rcCatFilter === "real_all" ? "selected" : ""}>실질 재인입 전체 (단순확인+재오픈+기타)</option>
                 <option value="other_answered" ${rcCatFilter === "other_answered" ? "selected" : ""}>기타 응대후 재인입</option>
                 <option value="missed_or_drop" ${rcCatFilter === "missed_or_drop" ? "selected" : ""}>부재/미응대/시간외</option>
+                <option value="excluded_outbound_callback" ${rcCatFilter === "excluded_outbound_callback" ? "selected" : ""}>[제외] 당사발신 부재회신</option>
                 <option value="excluded_wait_process" ${rcCatFilter === "excluded_wait_process" ? "selected" : ""}>[제외] 회수·시일소요</option>
                 <option value="excluded_info_photo" ${rcCatFilter === "excluded_info_photo" ? "selected" : ""}>[제외] 사진·정보요청/전환</option>
                 <option value="excluded_order_payment" ${rcCatFilter === "excluded_order_payment" ? "selected" : ""}>[제외] 전화주문·입금</option>
@@ -589,7 +603,7 @@
     const list = (winData.cases || []).filter((c) => {
       if (ctx && typeof ctx.matchCase === "function" && !ctx.matchCase(c)) return false;
       if (rcCatFilter === "real_all") {
-        if (c.category !== "simple_callback" && c.category !== "other_answered") return false;
+        if (c.category !== "simple_callback" && c.category !== "other_answered" && c.category !== "chat_reopen") return false;
       } else if (rcCatFilter !== "all" && c.category !== rcCatFilter) {
         return false;
       }
@@ -614,12 +628,18 @@
         const crossBadge = c.cross_channel
           ? `<span class="ml-1 inline-block rounded bg-rose-50 px-1 py-0.5 text-[10px] font-bold text-rose-600">교차</span>`
           : "";
+        const obBadge =
+          c.category === "simple_callback"
+            ? c.outbound_attempted
+              ? `<div class="mt-1"><span class="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[9px] text-slate-600">📞 발신시도 있음</span></div>`
+              : `<div class="mt-1"><span class="inline-block rounded bg-rose-50 px-1.5 py-0.5 text-[9px] font-bold text-rose-700 border border-rose-200">⚠️ 당사 미발신</span></div>`
+            : "";
         return `
           <tr class="border-b border-black/5 hover:bg-zinc-50/80 align-top">
             <td class="py-2.5 px-2 text-[11px] text-zinc-600 whitespace-nowrap font-mono">${esc(c.dt)}</td>
-            <td class="py-2.5 px-2 text-[11px] font-bold text-zinc-700 whitespace-nowrap">${c.hours}h</td>
+            <td class="py-2.5 px-2 text-[11px] font-bold text-zinc-700 whitespace-nowrap">${c.category === "chat_reopen" ? "재오픈" : c.hours + "h"}</td>
             <td class="py-2.5 px-2 whitespace-nowrap">
-              <span class="inline-flex items-center rounded-md px-2 py-0.5 text-[10px] ${meta.badge}">${meta.label}</span>
+              <span class="inline-flex items-center rounded-md px-2 py-0.5 text-[10px] ${meta.badge}">${meta.label}</span>${obBadge}
             </td>
             <td class="py-2.5 px-2 text-[11px] whitespace-nowrap font-medium text-zinc-700">
               ${esc(c.prev_channel)} → ${esc(c.curr_channel)}${crossBadge}

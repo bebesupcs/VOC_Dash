@@ -3,23 +3,24 @@
 recontact_analytics.py
 베베숲 CX팀 옴니채널(전화 + 채팅 + 네이버톡톡) 재인입율 분석 엔진
 
-[확정 운영 기준]
+[확정 운영 기준 v2 — 3대 보완 반영]
 1. 분석 윈도우: 7일 이내 (기본) / 3일(72시간) 이내 (필터)
 2. 분석 채널: 전화 + 채팅(상담사챗/챗봇) + 네이버톡톡 전 채널 통합 (교차 채널 재인입 포함)
    - 식별자 우선순위: ChannelTalk userId -> 전화번호(from_number) 연동 -> 주문번호(order_no)
 3. 제휴사/택배/업체 분리:
-   - 제휴사·홈쇼핑·오픈마켓 고객센터·택배기사·마케팅/리셀러 건은 핵심 KPI 모수·재인입에서 제외하되,
+   - 제휴사·홈쇼핑·오픈마켓 고객센터·택배기사·마케팅/리셀러 건은 핵심 KPI 모수·재인입에서 제외,
      접수/재인입 건수를 별도 지표로 투명하게 표시
 4. 정상 프로세스 제외:
    - ① 회수·수거·검수·도착 확인·반품/교환 시일 소요 안내 건
-   - ② 전화주문·입금확인 정상 흐름 건
-5. A안 KPI 구조:
-   - 부재/미응대/인입후끊김 후 재인입 (연결 실패 재시도) 별도 표시
-   - 응대 완료 후 실질 재인입 (핵심 관리 KPI) 분리 표시
-     └ 내부 하이라이트: '단순 확인 후 재안내 약속' 재인입 vs '기타 응대 후 재인입'
+   - ② 사진·송장·미확인 정보 요청 회신 & 챗봇/채팅링크 전환 건
+   - ③ 전화주문·입금확인 정상 흐름 건
+   - ④ 당사 아웃바운드 발신 부재 후 고객 회신 건 (24시간 이내 당사 미응대 발신 존재 시)
+5. A안 KPI 구조 + 3대 정밀 보완:
+   - 부재/미응대/상담시간외 재인입 분리 + 30분 이내 동일 고객 부재 연타 1회 병합 (중복 제거 건수 별도 표기)
+   - 응대 완료 후 실질 재인입 = 단순 확인 후 재안내 약속(하이라이트) + 동일 채팅방 재오픈(reopened=1) + 기타 응대 후 재인입
+   - 아웃바운드 발신 이력 연계: 단순확인 약속 재인입 건에 '당사 미발신(콜백 지연)' 여부 표기
 """
 
-import re
 import sqlite3
 from datetime import datetime, timedelta
 from collections import defaultdict, Counter
@@ -113,12 +114,16 @@ def _mask_name(name):
         return s[:6] + "****" if s.startswith("+82") else (s or "-")
     if len(s) == 2:
         return s[0] + "*"
-    if len(s) >= 3 and len(s) <= 4:
+    if 3 <= len(s) <= 4:
         return s[0] + "*" * (len(s) - 2) + s[-1]
     return s
 
 
-def _classify_pair(prev, curr, diff_hours=0.0):
+def _classify_pair(prev, curr, diff_hours=0.0, has_recent_missed_outbound=False):
+    # 0. 당사 아웃바운드 발신 부재 후 고객이 24시간 내 되걸어온 경우 (정상 콜백 회신)
+    if has_recent_missed_outbound:
+        return "excluded_outbound_callback"
+
     # 1. 부재/미응대/인입후끊김/상담시간외 후 재인입
     if (
         prev["is_missed"]
@@ -176,7 +181,6 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
     """
     cur = conn.cursor()
 
-    # 0. userchat 컬럼 존재 여부 확인
     uc_cols = {r[1] for r in cur.execute("PRAGMA table_info(userchat)").fetchall()}
     has_uid_col = "userId" in uc_cols
     has_reop_col = "reopened" in uc_cols
@@ -185,7 +189,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
     reop_expr = "COALESCE(u.reopened, 0)" if has_reop_col else "0"
     reop_cnt_expr = "COALESCE(u.reopenCount, 0)" if has_reop_col else "0"
 
-    # 1. standard_meet 인바운드 매핑 (user_chat_id -> 대표 인바운드 콜 정보, 그리고 userchat에 없는 독립 콜도 수집)
+    # 1. standard_meet 인바운드 매핑
     cur.execute("""
         SELECT meet_key, user_chat_id, started_at, from_number, is_answered, is_missed,
                month, week, week_start_date
@@ -194,7 +198,6 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         ORDER BY started_at
     """, (min_date,))
     meet_by_uc = defaultdict(list)
-    orphan_meets = []
     for r in cur.fetchall():
         m_obj = {
             "meet_key": r[0], "uc_id": r[1] or "", "started_at": r[2],
@@ -204,8 +207,25 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         }
         if m_obj["uc_id"]:
             meet_by_uc[m_obj["uc_id"]].append(m_obj)
-        else:
-            orphan_meets.append(m_obj)
+
+    # 1-2. standard_meet 아웃바운드 콜 로드 (당사 발신 콜백 연계 판별용)
+    cur.execute("""
+        SELECT user_chat_id, started_at, to_number, is_answered
+        FROM standard_meet
+        WHERE is_inbound = 0 AND started_at >= ?
+        ORDER BY started_at
+    """, (min_date,))
+    raw_outbounds = []
+    for r in cur.fetchall():
+        odt = _parse_dt(r[1])
+        if not odt:
+            continue
+        raw_outbounds.append({
+            "uc_id": (r[0] or "").strip(),
+            "dt": odt,
+            "to_number": (r[2] or "").strip(),
+            "is_answered": int(r[3] or 0),
+        })
 
     # 2. userchat (인바운드 + description 조인) 로드
     cur.execute(f"""
@@ -226,6 +246,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
     raw_events = []
     seen_uc_ids = set()
     phone_to_uid = {}
+    uc_to_uid = {}
 
     for r in cur.fetchall():
         uc_id = r[0]
@@ -235,12 +256,13 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             continue
 
         uid = (r[15] or "").strip()
+        if uid:
+            uc_to_uid[uc_id] = uid
         meets = meet_by_uc.get(uc_id, [])
         from_num = ""
         is_missed = False
         if meets:
             from_num = next((m["from_number"] for m in meets if m["from_number"]), "")
-            # 모든 인바운드 콜이 미응대였을 때 부재로 판단
             is_missed = all(m["is_answered"] == 0 for m in meets)
 
         if uid and from_num:
@@ -274,12 +296,12 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             "action": r[19] or "",
             "note": r[20] or "",
             "is_missed": is_missed,
-            "reopened": r[16] or 0,
-            "reopen_cnt": r[17] or 0,
+            "reopened": int(r[16] or 0),
+            "reopen_cnt": int(r[17] or 0),
             "is_partner": partner_flag,
         })
 
-    # 3. userchat에 없는 독립 standard_meet 인바운드 콜도 추가 (전화 부재중 등)
+    # 3. userchat에 없는 독립 standard_meet 인바운드 콜도 추가
     for uc_id, m_list in meet_by_uc.items():
         if uc_id in seen_uc_ids:
             continue
@@ -309,30 +331,36 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                 "is_partner": _is_partner(from_num, "", ""),
             })
 
-    # 4. 전화번호 ↔ userId 교차 보강 & 통합 고객키(cust_key) 생성
+    # 3-2. 아웃바운드 콜을 cust_key로 인덱싱
+    outbounds_by_cust = defaultdict(list)
+    for ob in raw_outbounds:
+        uid = uc_to_uid.get(ob["uc_id"], "") or phone_to_uid.get(ob["to_number"], "")
+        if uid:
+            ck = f"uid:{uid}"
+        elif ob["to_number"]:
+            ck = f"tel:{ob['to_number']}"
+        else:
+            continue
+        outbounds_by_cust[ck].append(ob)
+
+    # 4. 통합 고객키(cust_key) 생성 및 고객별 시간순 정렬
+    by_cust = defaultdict(list)
     for ev in raw_events:
         if not ev["user_id"] and ev["from_number"] and ev["from_number"] in phone_to_uid:
             ev["user_id"] = phone_to_uid[ev["from_number"]]
 
         if ev["user_id"]:
             ev["cust_key"] = f"uid:{ev['user_id']}"
-            ev["id_type"] = "userId"
         elif ev["from_number"]:
             ev["cust_key"] = f"tel:{ev['from_number']}"
-            ev["id_type"] = "phone"
         elif ev["order_no"] and len(ev["order_no"]) >= 6:
             ev["cust_key"] = f"ord:{ev['order_no']}"
-            ev["id_type"] = "order"
         else:
             ev["cust_key"] = ""
-            ev["id_type"] = "none"
 
-    # 동일 user_id의 중복 전화(1분 이내 같은 chat_id 내 다중 meet)는 이미 chat_id 단위로 통합됨.
-    # 고객별 시간순 정렬
-    by_cust = defaultdict(list)
-    for ev in raw_events:
         if ev["cust_key"]:
             by_cust[ev["cust_key"]].append(ev)
+
     for k in by_cust:
         by_cust[k].sort(key=lambda x: x["dt"])
 
@@ -350,10 +378,14 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                 "excluded_wait_process": 0,
                 "excluded_order_payment": 0,
                 "excluded_info_photo": 0,
+                "excluded_outbound_callback": 0,
                 "missed_or_drop": 0,
+                "missed_burst_deduped": 0,
                 "simple_callback": 0,
+                "simple_callback_no_ob": 0,
+                "chat_reopen": 0,
                 "other_answered": 0,
-                "real_recontact": 0,       # simple_callback + other_answered
+                "real_recontact": 0,       # simple_callback + chat_reopen + other_answered
                 "adj_total_recontact": 0,  # missed_or_drop + real_recontact
                 "reopened_chats": 0,
             }
@@ -363,14 +395,14 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         by_week = defaultdict(empty_bucket)
         by_channel = defaultdict(empty_bucket)
 
-        transitions_real = Counter()       # "전화 → 전화", "채팅 → 전화" 등 (실질 재인입 기준)
-        transitions_all = Counter()        # 조정 전체(부재+실질) 기준
+        transitions_real = Counter()
+        transitions_all = Counter()
         top_tags_real = Counter()
         top_tags_simple = Counter()
         partner_names = Counter()
         cases_list = []
 
-        # 전체 모수 집계
+        # 전체 모수 집계 + 동일 채팅방 재오픈(reopened=1) 정식 포함
         for ev in raw_events:
             m = ev["month"]
             w = ev["week"]
@@ -389,14 +421,52 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                     if ev["reopened"]:
                         b["reopened_chats"] += 1
 
-        # 재인입 판정
+            # ★ 보완 ①: 동일 채팅방 재오픈(reopened=1)을 실질 재인입으로 정식 반영
+            if not ev["is_partner"] and ev["reopened"] == 1:
+                text_all = f"{ev['action']} {ev['note']} {ev['desc']}"
+                is_wait = any(k in text_all for k in WAIT_PROCESS_KEYWORDS)
+                is_pay = "전화주문" in ev["tags"] or any(k in text_all for k in ORDER_PAYMENT_KEYWORDS)
+                if not is_wait and not is_pay:
+                    for b in targets:
+                        b["raw_recontact"] += 1
+                        b["chat_reopen"] += 1
+                        b["real_recontact"] += 1
+                        b["adj_total_recontact"] += 1
+                    trans_key = f"{ch} → {ch}(재오픈)"
+                    transitions_real[trans_key] += 1
+                    transitions_all[trans_key] += 1
+                    top_tags_real[ev["tags"] or "미분류"] += 1
+                    cases_list.append({
+                        "dt": ev["dt_str"],
+                        "month": m,
+                        "week": w,
+                        "hours": 0.0,
+                        "category": "chat_reopen",
+                        "customer": _mask_name(ev["name"]),
+                        "prev_channel": ch,
+                        "curr_channel": f"{ch}(재오픈)",
+                        "cross_channel": False,
+                        "outbound_attempted": False,
+                        "prev_dt": ev["dt_str"],
+                        "prev_tags": ev["tags"][:60],
+                        "curr_tags": f"재오픈 {max(ev['reopen_cnt'], 1)}회",
+                        "prev_action": (ev["action"] or ev["desc"])[:120],
+                        "curr_issue": (ev["issue"] or ev["desc"])[:120],
+                    })
+
+        # 신규 이벤트 간 재인입 판정
         for cust_key, evs in by_cust.items():
+            cust_outbounds = outbounds_by_cust.get(cust_key, [])
+            last_missed_burst_dt = None
+
             for i in range(1, len(evs)):
                 prev, curr = evs[i - 1], evs[i]
                 diff = curr["dt"] - prev["dt"]
                 if diff > delta:
+                    last_missed_burst_dt = None
                     continue
 
+                diff_hours = diff.total_seconds() / 3600.0
                 m = curr["month"]
                 w = curr["week"]
                 ch = curr["channel"]
@@ -410,7 +480,27 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                     partner_names[curr["name"] or curr["from_number"] or "기타제휴사"] += 1
                     continue
 
-                cat = _classify_pair(prev, curr, diff.total_seconds() / 3600.0)
+                # ★ 보완 ③: 아웃바운드 콜백 연계 판별
+                ob_between = [ob for ob in cust_outbounds if prev["dt"] < ob["dt"] < curr["dt"]]
+                outbound_attempted = len(ob_between) > 0
+                has_recent_missed_outbound = any(
+                    ob["is_answered"] == 0 and (curr["dt"] - ob["dt"]).total_seconds() <= 24 * 3600
+                    for ob in ob_between
+                )
+
+                cat = _classify_pair(prev, curr, diff_hours=diff_hours, has_recent_missed_outbound=has_recent_missed_outbound)
+
+                # ★ 보완 ②: 30분 이내 동일 고객 부재 연타 병합 (중복 뻥튀기 제거)
+                if cat == "missed_or_drop":
+                    if last_missed_burst_dt is not None and (curr["dt"] - last_missed_burst_dt).total_seconds() <= 1800:
+                        for b in targets:
+                            b["missed_burst_deduped"] += 1
+                        last_missed_burst_dt = curr["dt"]
+                        continue
+                    last_missed_burst_dt = curr["dt"]
+                else:
+                    last_missed_burst_dt = None
+
                 for b in targets:
                     b["raw_recontact"] += 1
                     if cat == "excluded_wait_process":
@@ -419,11 +509,15 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                         b["excluded_order_payment"] += 1
                     elif cat == "excluded_info_photo":
                         b["excluded_info_photo"] += 1
+                    elif cat == "excluded_outbound_callback":
+                        b["excluded_outbound_callback"] += 1
                     elif cat == "missed_or_drop":
                         b["missed_or_drop"] += 1
                         b["adj_total_recontact"] += 1
                     elif cat == "simple_callback":
                         b["simple_callback"] += 1
+                        if not outbound_attempted:
+                            b["simple_callback_no_ob"] += 1
                         b["real_recontact"] += 1
                         b["adj_total_recontact"] += 1
                     elif cat == "other_answered":
@@ -443,18 +537,22 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                     if cat == "simple_callback":
                         top_tags_simple[tag_label] += 1
 
-                # 상세 드릴다운용 케이스 저장 (핵심 관리 대상 + 제외 대상 일부)
-                if cat in ("simple_callback", "other_answered", "missed_or_drop", "excluded_wait_process", "excluded_order_payment", "excluded_info_photo"):
+                if cat in (
+                    "simple_callback", "other_answered", "missed_or_drop",
+                    "excluded_wait_process", "excluded_order_payment",
+                    "excluded_info_photo", "excluded_outbound_callback"
+                ):
                     cases_list.append({
                         "dt": curr["dt_str"],
                         "month": m,
                         "week": w,
-                        "hours": round(diff.total_seconds() / 3600, 1),
+                        "hours": round(diff_hours, 1),
                         "category": cat,
                         "customer": _mask_name(curr["name"] or prev["name"]),
                         "prev_channel": prev["channel"],
                         "curr_channel": curr["channel"],
                         "cross_channel": prev["channel"] != curr["channel"],
+                        "outbound_attempted": outbound_attempted,
                         "prev_dt": prev["dt_str"],
                         "prev_tags": prev["tags"][:60],
                         "curr_tags": curr["tags"][:60],
@@ -466,11 +564,17 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             denom = b["customer_identifiable"] if b["customer_identifiable"] > 0 else b["customer_total"]
             b["coverage_pct"] = round(b["customer_identifiable"] / b["customer_total"] * 100, 1) if b["customer_total"] > 0 else 0.0
             b["raw_rate"] = round(b["raw_recontact"] / denom * 100, 2) if denom > 0 else 0.0
-            b["excluded_total"] = b["excluded_wait_process"] + b["excluded_order_payment"] + b["excluded_info_photo"]
+            b["excluded_total"] = (
+                b["excluded_wait_process"]
+                + b["excluded_order_payment"]
+                + b["excluded_info_photo"]
+                + b["excluded_outbound_callback"]
+            )
             b["excluded_rate"] = round(b["excluded_total"] / denom * 100, 2) if denom > 0 else 0.0
             b["missed_rate"] = round(b["missed_or_drop"] / denom * 100, 2) if denom > 0 else 0.0
             b["real_rate"] = round(b["real_recontact"] / denom * 100, 2) if denom > 0 else 0.0
             b["simple_callback_rate"] = round(b["simple_callback"] / denom * 100, 2) if denom > 0 else 0.0
+            b["chat_reopen_rate"] = round(b["chat_reopen"] / denom * 100, 2) if denom > 0 else 0.0
             b["other_answered_rate"] = round(b["other_answered"] / denom * 100, 2) if denom > 0 else 0.0
             b["adj_total_rate"] = round(b["adj_total_recontact"] / denom * 100, 2) if denom > 0 else 0.0
             b["partner_recontact_rate"] = round(b["partner_recontact"] / b["partner_total"] * 100, 2) if b["partner_total"] > 0 else 0.0
@@ -481,10 +585,10 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         by_week_sorted = {k: finalize_bucket(by_week[k]) for k in sorted(by_week.keys())}
         by_channel_out = {k: finalize_bucket(by_channel[k]) for k in ["전화", "채팅", "네이버톡톡"] if k in by_channel}
 
-        # 최근순 정렬 후 상위 400건(단순확인 약속은 전부 포함 + 최근 실질/부재/제외 케이스)
+        # 최근순 정렬 후 우선 케이스(단순확인 약속 + 동일창 재오픈 + 당사발신부재회신)는 전부 포함 + 최근 기타 케이스 400건
         cases_list.sort(key=lambda x: x["dt"], reverse=True)
-        priority_cases = [c for c in cases_list if c["category"] == "simple_callback"]
-        other_cases = [c for c in cases_list if c["category"] != "simple_callback"][:350]
+        priority_cases = [c for c in cases_list if c["category"] in ("simple_callback", "chat_reopen", "excluded_outbound_callback")]
+        other_cases = [c for c in cases_list if c["category"] not in ("simple_callback", "chat_reopen", "excluded_outbound_callback")][:400]
         merged_cases = sorted(priority_cases + other_cases, key=lambda x: x["dt"], reverse=True)
 
         return {
@@ -507,7 +611,17 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         "criteria": {
             "channels": ["전화", "채팅", "네이버톡톡"],
             "partner_policy": "KPI 모수/재인입 제외, 건수 별도 표시",
-            "excluded_processes": ["회수·수거·검수·시일소요 안내", "전화주문·입금확인 정상 흐름"],
+            "excluded_processes": [
+                "회수·수거·검수·시일소요 안내",
+                "사진·송장·정보요청 회신 및 챗봇/채팅링크 전환",
+                "전화주문·입금확인 정상 흐름",
+                "당사 아웃바운드 발신 부재 후 고객 회신 (24h 이내)",
+            ],
+            "enhancements": [
+                "동일 채팅방 재오픈(reopened=1) 실질 재인입 정식 포함",
+                "30분 이내 동일 고객 부재 연타 1건 병합 (뻥튀기 제거)",
+                "아웃바운드 콜백 시도 여부 연계 판별",
+            ],
             "kpi_structure": "A안 (부재/미응대 재인입 분리 + 응대 완료 후 실질 재인입 내 '단순 확인 후 재안내' 하이라이트)",
         },
         "windows": {
@@ -532,18 +646,14 @@ if __name__ == "__main__":
     for wk in ("7d", "3d"):
         w = res["windows"][wk]
         s = w["summary"]
-        print(f"\n==================== [{wk} 기준 | 전 채널 통합 (2026년)] ====================")
-        print(f"전체 인바운드: {s['total_inbound']:,}건 | 일반고객: {s['customer_total']:,}건 (식별가능: {s['customer_identifiable']:,}건, {s['coverage_pct']}%) | 제휴사: {s['partner_total']:,}건")
+        print(f"\n==================== [{wk} 기준 | v2 3대 보완 적용 (2026년)] ====================")
+        print(f"전체 인바운드: {s['total_inbound']:,}건 | 일반고객: {s['customer_total']:,}건 (식별: {s['coverage_pct']}%) | 제휴사: {s['partner_total']:,}건")
         print(f"  [제휴사/택배/업체 재인입 (별도표시)]: {s['partner_recontact']:,}건 ({s['partner_recontact_rate']}%)")
-        print(f"  [정상 프로세스 제외]: {s['excluded_total']:,}건 ({s['excluded_rate']}%) = 회수/시일소요 {s['excluded_wait_process']:,}건 + 사진/정보요청·전환 {s['excluded_info_photo']:,}건 + 전화주문/입금 {s['excluded_order_payment']:,}건")
-        print(f"  ★ 부재/미응대/끊김 후 재인입: {s['missed_or_drop']:,}건 ({s['missed_rate']}%)")
+        print(f"  [정상 프로세스 제외]: {s['excluded_total']:,}건 ({s['excluded_rate']}%) = 회수/시일소요 {s['excluded_wait_process']:,} + 사진/정보요청 {s['excluded_info_photo']:,} + 전화주문/입금 {s['excluded_order_payment']:,} + 당사발신부재회신 {s['excluded_outbound_callback']:,}")
+        print(f"  ★ 부재/미응대/시간외 재인입 (30분 연타 병합): {s['missed_or_drop']:,}건 ({s['missed_rate']}%)  [연타 병합 제거: {s['missed_burst_deduped']:,}건]")
         print(f"  ★ 응대 완료 후 실질 재인입: {s['real_recontact']:,}건 ({s['real_rate']}%)")
-        print(f"     ├─ 단순 확인 후 재안내 약속: {s['simple_callback']:,}건 ({s['simple_callback_rate']}%)")
+        print(f"     ├─ 단순 확인 후 재안내 약속: {s['simple_callback']:,}건 ({s['simple_callback_rate']}%) [당사 미발신(콜백지연): {s['simple_callback_no_ob']:,}건]")
+        print(f"     ├─ 동일 채팅방 재오픈(Reopen): {s['chat_reopen']:,}건 ({s['chat_reopen_rate']}%)")
         print(f"     └─ 기타 응대 후 재인입: {s['other_answered']:,}건 ({s['other_answered_rate']}%)")
         print(f"  ★ 조정 전체 재인입 (부재+실질): {s['adj_total_recontact']:,}건 ({s['adj_total_rate']}%)")
-        print("  [채널 전환 TOP 6 (실질 재인입)]:", [(x["pair"], x["count"]) for x in w["transitions_real"][:6]])
         print("  [채널별 실질 재인입율]:", {k: f"{v['real_recontact']}/{v['customer_identifiable']} ({v['real_rate']}%)" for k, v in w["by_channel"].items()})
-        if wk == "7d":
-            print("\n  [월별 추이 (식별율 / 실질재인입율 / 단순확인약속 / 부재재인입율 / 제휴사재인입)]:")
-            for m, mv in w["by_month"].items():
-                print(f"    {m}: 식별 {mv['coverage_pct']:5.1f}% | 실질 {mv['real_recontact']:3d}건 ({mv['real_rate']:4.2f}%) [단순확인 {mv['simple_callback']:2d}건] | 부재 {mv['missed_or_drop']:3d}건 ({mv['missed_rate']:4.2f}%) | 제휴사 {mv['partner_recontact']:2d}건")
