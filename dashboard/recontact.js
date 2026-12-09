@@ -4,6 +4,7 @@
   let rcWindowKey = "7d";
   let rcCatFilter = "all";
   let rcChannelFilter = "all";
+  let rcAgentFilter = "all";
   let rcSearchQuery = "";
   let rcTrendChart = null;
   let rcTransChart = null;
@@ -53,6 +54,18 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function formatMemoLines(str) {
+    const raw = String(str == null ? "" : str).trim();
+    if (!raw) return "-";
+    // 베베숲 상담 메모의 ' / ' 구분자 및 줄바꿈을 깔끔한 다중 행으로 변환
+    const parts = raw
+      .split(/\s*\/\s*|\r?\n/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length <= 1) return esc(raw);
+    return parts.map((p) => `<div class="leading-relaxed">· ${esc(p)}</div>`).join("");
   }
 
   function fmtNum(n) {
@@ -247,6 +260,19 @@
           </div>`;
       })
       .join("");
+
+    // 담당자 드롭다운 옵션 수집
+    const agentSet = new Set();
+    (winData.cases || []).forEach((c) => {
+      if (c.prev_agent) agentSet.add(c.prev_agent);
+      if (c.curr_agent) agentSet.add(c.curr_agent);
+    });
+    const agentOptionsHtml = [
+      `<option value="all" ${rcAgentFilter === "all" ? "selected" : ""}>전체 담당자</option>`,
+      ...Array.from(agentSet)
+        .sort((a, b) => a.localeCompare(b, "ko"))
+        .map((ag) => `<option value="${esc(ag)}" ${rcAgentFilter === ag ? "selected" : ""}>👤 ${esc(ag)}</option>`),
+    ].join("");
 
     // 제휴사별 재인입 현황 (별도 표시)
     const topPartnersHtml = (winData.top_partners || [])
@@ -464,7 +490,10 @@
                 <option value="채팅" ${rcChannelFilter === "채팅" ? "selected" : ""}>채팅 재인입</option>
                 <option value="네이버톡톡" ${rcChannelFilter === "네이버톡톡" ? "selected" : ""}>네이버톡톡 재인입</option>
               </select>
-              <input id="rcSearchInp" type="text" value="${esc(rcSearchQuery)}" placeholder="고객명·태그·내용 검색..." class="rounded-lg border border-black/10 px-2.5 py-1.5 text-xs w-44 focus:outline-none focus:ring-2 focus:ring-teal-500" />
+              <select id="rcAgentSel" class="rounded-lg border border-black/10 bg-white px-2.5 py-1.5 text-xs text-zinc-700">
+                ${agentOptionsHtml}
+              </select>
+              <input id="rcSearchInp" type="text" value="${esc(rcSearchQuery)}" placeholder="고객명·담당자·태그·내용 검색..." class="rounded-lg border border-black/10 px-2.5 py-1.5 text-xs w-48 focus:outline-none focus:ring-2 focus:ring-teal-500" />
             </div>
           </div>
 
@@ -478,12 +507,14 @@
     const btn3 = document.getElementById("rcWin3d");
     const selC = document.getElementById("rcCatSel");
     const selCh = document.getElementById("rcChSel");
+    const selAg = document.getElementById("rcAgentSel");
     const inpS = document.getElementById("rcSearchInp");
 
     if (btn7) btn7.addEventListener("click", () => { rcWindowKey = "7d"; renderRecontact(); });
     if (btn3) btn3.addEventListener("click", () => { rcWindowKey = "3d"; renderRecontact(); });
     if (selC) selC.addEventListener("change", (e) => { rcCatFilter = e.target.value; renderCasesTable(winData, ctx); });
     if (selCh) selCh.addEventListener("change", (e) => { rcChannelFilter = e.target.value; renderCasesTable(winData, ctx); });
+    if (selAg) selAg.addEventListener("change", (e) => { rcAgentFilter = e.target.value; renderCasesTable(winData, ctx); });
     if (inpS) inpS.addEventListener("input", (e) => { rcSearchQuery = e.target.value; renderCasesTable(winData, ctx); });
 
     renderCharts(winData);
@@ -615,8 +646,9 @@
       }
       if (rcChannelFilter === "cross" && !c.cross_channel) return false;
       if (rcChannelFilter !== "all" && rcChannelFilter !== "cross" && c.curr_channel !== rcChannelFilter) return false;
+      if (rcAgentFilter !== "all" && c.prev_agent !== rcAgentFilter && c.curr_agent !== rcAgentFilter) return false;
       if (q) {
-        const hay = `${c.customer} ${c.prev_tags} ${c.curr_tags} ${c.prev_action} ${c.curr_issue}`.toLowerCase();
+        const hay = `${c.customer} ${c.prev_agent || ""} ${c.curr_agent || ""} ${c.prev_tags} ${c.curr_tags} ${c.prev_action} ${c.curr_issue}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -640,24 +672,33 @@
               ? `<div class="mt-1"><span class="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[9px] text-slate-600">📞 발신시도 있음</span></div>`
               : `<div class="mt-1"><span class="inline-block rounded bg-rose-50 px-1.5 py-0.5 text-[9px] font-bold text-rose-700 border border-rose-200">⚠️ 당사 미발신</span></div>`
             : "";
+        const prevAg = esc(c.prev_agent || "미배정");
+        const currAg = esc(c.curr_agent || "미배정");
+        const agentHtml =
+          prevAg === currAg
+            ? `<span class="inline-block rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700">${prevAg}</span>`
+            : `<div class="text-[10px] leading-snug"><span class="text-zinc-500">직전</span> <strong class="text-zinc-800">${prevAg}</strong></div><div class="text-[10px] leading-snug mt-0.5"><span class="text-teal-600">재인입</span> <strong class="text-teal-800">${currAg}</strong></div>`;
         return `
           <tr class="border-b border-black/5 hover:bg-zinc-50/80 align-top">
-            <td class="py-2.5 px-2 text-[11px] text-zinc-600 whitespace-nowrap font-mono">${esc(c.dt)}</td>
-            <td class="py-2.5 px-2 text-[11px] font-bold text-zinc-700 whitespace-nowrap">${c.category === "chat_reopen" ? "재오픈" : c.hours + "h"}</td>
-            <td class="py-2.5 px-2 whitespace-nowrap">
+            <td class="py-3 px-2 text-[11px] text-zinc-600 whitespace-nowrap font-mono">
+              <div>${esc(c.dt)}</div>
+              <div class="text-[10px] text-zinc-400 mt-0.5">${c.category === "chat_reopen" ? "동일창 재오픈" : "경과 " + c.hours + "h"}</div>
+            </td>
+            <td class="py-3 px-2 whitespace-nowrap">
               <span class="inline-flex items-center rounded-md px-2 py-0.5 text-[10px] ${meta.badge}">${meta.label}</span>${obBadge}
             </td>
-            <td class="py-2.5 px-2 text-[11px] whitespace-nowrap font-medium text-zinc-700">
-              ${esc(c.prev_channel)} → ${esc(c.curr_channel)}${crossBadge}
+            <td class="py-3 px-2 text-[11px] whitespace-nowrap font-medium text-zinc-700">
+              <div>${esc(c.prev_channel)} → ${esc(c.curr_channel)}${crossBadge}</div>
+              <div class="mt-1">${agentHtml}</div>
             </td>
-            <td class="py-2.5 px-2 text-xs font-semibold text-zinc-800 whitespace-nowrap">${esc(c.customer)}</td>
-            <td class="py-2.5 px-2 text-[11px] text-zinc-600 max-w-xs">
-              <div class="font-semibold text-zinc-700 truncate">${esc(c.prev_tags || "-")}</div>
-              <div class="text-zinc-500 line-clamp-2 mt-0.5">${esc(c.prev_action || "-")}</div>
+            <td class="py-3 px-2 text-xs font-semibold text-zinc-800 whitespace-nowrap">${esc(c.customer)}</td>
+            <td class="py-3 px-2 text-[11px] text-zinc-600 min-w-[260px] max-w-md break-words">
+              <div class="font-semibold text-zinc-800 mb-1">[${esc(c.prev_tags || "-")}]</div>
+              <div class="text-zinc-600 space-y-0.5">${formatMemoLines(c.prev_action)}</div>
             </td>
-            <td class="py-2.5 px-2 text-[11px] text-zinc-600 max-w-xs">
-              <div class="font-semibold text-teal-800 truncate">${esc(c.curr_tags || "-")}</div>
-              <div class="text-zinc-600 line-clamp-2 mt-0.5">${esc(c.curr_issue || "-")}</div>
+            <td class="py-3 px-2 text-[11px] text-zinc-600 min-w-[260px] max-w-md break-words">
+              <div class="font-semibold text-teal-800 mb-1">[${esc(c.curr_tags || "-")}]</div>
+              <div class="text-zinc-700 space-y-0.5">${formatMemoLines(c.curr_issue)}</div>
             </td>
           </tr>`;
       })
@@ -668,13 +709,12 @@
       <table class="w-full text-left border-collapse">
         <thead>
           <tr class="border-b border-black/10 text-[11px] text-zinc-500 bg-zinc-50/70">
-            <th class="py-2 px-2">재인입 일시</th>
-            <th class="py-2 px-2">경과</th>
+            <th class="py-2 px-2">일시 / 경과</th>
             <th class="py-2 px-2">분류</th>
-            <th class="py-2 px-2">채널 이동</th>
+            <th class="py-2 px-2">채널 / 담당자</th>
             <th class="py-2 px-2">고객명</th>
-            <th class="py-2 px-2">직전 상담 (태그 / 조치)</th>
-            <th class="py-2 px-2">재인입 상담 (태그 / 문의)</th>
+            <th class="py-2 px-2">직전 상담 (태그 / 조치내용)</th>
+            <th class="py-2 px-2">재인입 상담 (태그 / 문의내용)</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>

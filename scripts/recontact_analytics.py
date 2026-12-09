@@ -206,6 +206,15 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
     reop_expr = "COALESCE(u.reopened, 0)" if has_reop_col else "0"
     reop_cnt_expr = "COALESCE(u.reopenCount, 0)" if has_reop_col else "0"
 
+    # 0-2. 담당자(manager) 이름 매핑 로드
+    manager_map = {}
+    try:
+        for r in cur.execute("SELECT id, name FROM manager").fetchall():
+            if r[0]:
+                manager_map[str(r[0]).strip()] = (r[1] or "").strip()
+    except Exception:
+        pass
+
     # 1. standard_meet 인바운드 매핑
     cur.execute("""
         SELECT meet_key, user_chat_id, started_at, from_number, is_answered, is_missed,
@@ -251,7 +260,8 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             u.direction, u.mediumName, u.mediumType, u.handle_type, u.description,
             u.month, u.week, u.week_start_date,
             {uid_expr} as user_id, {reop_expr} as reopened, {reop_cnt_expr} as reopen_cnt,
-            d.customer_issue, d.cs_action, d.special_note, d.order_no
+            d.customer_issue, d.cs_action, d.special_note, d.order_no,
+            u.assigneeId
         FROM userchat u
         LEFT JOIN userchat_description d ON u.id = d.id
         WHERE u.managedAt >= ?
@@ -290,6 +300,8 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         name = (r[2] or "").strip()
         tags = (r[3] or "").strip()
         partner_flag = _is_partner(from_num, name, tags)
+        aid = str(r[22] or "").strip()
+        agent_name = manager_map.get(aid, "") or ("AI(ALF)" if (r[10] or "").upper() == "AI" else ("미배정" if not aid else aid))
 
         raw_events.append({
             "id": uc_id,
@@ -302,6 +314,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             "from_number": from_num,
             "order_no": (r[21] or "").strip(),
             "name": name,
+            "agent": agent_name,
             "channel": ch_group,
             "channel_detail": ch_detail,
             "tags": tags,
@@ -338,6 +351,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                 "from_number": from_num,
                 "order_no": "",
                 "name": from_num,
+                "agent": "미응대",
                 "channel": "전화",
                 "channel_detail": "전화",
                 "tags": "부재/미응대" if m["is_missed"] else "",
@@ -460,15 +474,17 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                         "hours": 0.0,
                         "category": "chat_reopen",
                         "customer": _mask_name(ev["name"]),
+                        "prev_agent": ev["agent"],
+                        "curr_agent": ev["agent"],
                         "prev_channel": ch,
                         "curr_channel": f"{ch}(재오픈)",
                         "cross_channel": False,
                         "outbound_attempted": False,
                         "prev_dt": ev["dt_str"],
-                        "prev_tags": ev["tags"][:60],
+                        "prev_tags": ev["tags"][:80],
                         "curr_tags": f"재오픈 {max(ev['reopen_cnt'], 1)}회",
-                        "prev_action": (ev["action"] or ev["desc"])[:120],
-                        "curr_issue": (ev["issue"] or ev["desc"])[:120],
+                        "prev_action": (ev["action"] or ev["desc"])[:260],
+                        "curr_issue": (ev["issue"] or ev["desc"])[:260],
                     })
 
         # 신규 이벤트 간 재인입 판정
@@ -563,15 +579,17 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                     "hours": round(diff_hours, 1),
                     "category": cat,
                     "customer": _mask_name(curr["name"] or prev["name"]),
+                    "prev_agent": prev["agent"],
+                    "curr_agent": curr["agent"],
                     "prev_channel": prev["channel"],
                     "curr_channel": curr["channel"],
                     "cross_channel": prev["channel"] != curr["channel"],
                     "outbound_attempted": outbound_attempted,
                     "prev_dt": prev["dt_str"],
-                    "prev_tags": prev["tags"][:60],
-                    "curr_tags": curr["tags"][:60],
-                    "prev_action": (prev["action"] or prev["desc"])[:120],
-                    "curr_issue": (curr["issue"] or curr["desc"])[:120],
+                    "prev_tags": prev["tags"][:80],
+                    "curr_tags": curr["tags"][:80],
+                    "prev_action": (prev["action"] or prev["desc"])[:260],
+                    "curr_issue": (curr["issue"] or curr["desc"])[:260],
                 })
 
         def finalize_bucket(b):
