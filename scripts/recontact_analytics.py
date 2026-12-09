@@ -65,6 +65,11 @@ BOT_IVR_PREV_KW = [
     "상담진행중", "콜인입", "유선인입"
 ]
 
+# 정상 프로세스 제외 1-B: 일정/발송/시간 양해 안내 (단순확인 약속이 없는 순수 대기 안내)
+WAIT_SCHEDULE_KW = [
+    "시간양해", "순차발송", "순차출고", "일괄발송", "발송예정", "출고예정", "지급예정", "일괄지급"
+]
+
 SIMPLE_CALLBACK_KW = [
     "확인후연락", "확인후재연락", "확인후안내", "확인후재안내", "확인후문자",
     "확인예정", "재연락예정", "재안내예정", "다시연락", "추후안내", "추후연락",
@@ -178,6 +183,10 @@ def _classify_pair(prev, curr, diff_hours=0.0, has_recent_missed_outbound=False)
     # 6. ★ 핵심 하이라이트: 단순 확인 후 재안내 약속 재인입
     if any(k in prev_n for k in SIMPLE_CALLBACK_KW):
         return "simple_callback"
+
+    # 6-2. 정상 프로세스 제외 ④: 시간 양해 / 순차·일괄 발송·출고 예정 안내 (단순확인 약속 없는 순수 대기)
+    if any(k in prev_n for k in WAIT_SCHEDULE_KW):
+        return "excluded_wait_process"
 
     # 7. 순수 기타 응대 완료 후 실질 재인입
     return "other_answered"
