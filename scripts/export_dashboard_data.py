@@ -1251,6 +1251,18 @@ def extract_dashboard_data(db_path, out_dir):
 
     print("✓ 3개 계층(원본요약 / CX운영KPI / 원인별VOC) 생성 완료")
 
+    # 5.5 옴니채널(전화+채팅+네이버톡톡) 재인입율 분석 데이터 생성
+    recontact_analytics = {}
+    try:
+        from recontact_analytics import compute_recontact_analytics
+        conn_rc = sqlite3.connect(str(db_path))
+        recontact_analytics = compute_recontact_analytics(conn_rc, min_date="2026-01-01")
+        conn_rc.close()
+        s7 = recontact_analytics.get("windows", {}).get("7d", {}).get("summary", {})
+        print(f"✓ 옴니채널 재인입 분석 완료 (7일 실질재인입: {s7.get('real_recontact', 0):,}건 / {s7.get('real_rate', 0)}%, 제휴사 제외: {s7.get('partner_recontact', 0):,}건)")
+    except Exception as e:
+        print(f"⚠️ 옴니채널 재인입 분석 건너뜀: {e}")
+
     # 6. JavaScript 및 JSON 파일 생성
     channels = ["상담사챗", "챗봇(ALF)", "전화", "배송접수"]
 
@@ -1278,7 +1290,8 @@ def extract_dashboard_data(db_path, out_dir):
         "RAW_SUMMARY": raw_summary,
         "OPERATIONAL_KPIS": operational_kpis,
         "ISSUE_BREAKDOWN": issue_breakdown,
-        "QUALITY_RAW": quality_raw_rows
+        "QUALITY_RAW": quality_raw_rows,
+        "RECONTACT_ANALYTICS": recontact_analytics
     }
 
     # data.js 출력

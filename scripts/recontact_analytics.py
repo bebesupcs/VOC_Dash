@@ -1,0 +1,526 @@
+# -*- coding: utf-8 -*-
+"""
+recontact_analytics.py
+베베숲 CX팀 옴니채널(전화 + 채팅 + 네이버톡톡) 재인입율 분석 엔진
+
+[확정 운영 기준]
+1. 분석 윈도우: 7일 이내 (기본) / 3일(72시간) 이내 (필터)
+2. 분석 채널: 전화 + 채팅(상담사챗/챗봇) + 네이버톡톡 전 채널 통합 (교차 채널 재인입 포함)
+   - 식별자 우선순위: ChannelTalk userId -> 전화번호(from_number) 연동 -> 주문번호(order_no)
+3. 제휴사/택배/업체 분리:
+   - 제휴사·홈쇼핑·오픈마켓 고객센터·택배기사·마케팅/리셀러 건은 핵심 KPI 모수·재인입에서 제외하되,
+     접수/재인입 건수를 별도 지표로 투명하게 표시
+4. 정상 프로세스 제외:
+   - ① 회수·수거·검수·도착 확인·반품/교환 시일 소요 안내 건
+   - ② 전화주문·입금확인 정상 흐름 건
+5. A안 KPI 구조:
+   - 부재/미응대/인입후끊김 후 재인입 (연결 실패 재시도) 별도 표시
+   - 응대 완료 후 실질 재인입 (핵심 관리 KPI) 분리 표시
+     └ 내부 하이라이트: '단순 확인 후 재안내 약속' 재인입 vs '기타 응대 후 재인입'
+"""
+
+import re
+import sqlite3
+from datetime import datetime, timedelta
+from collections import defaultdict, Counter
+
+PARTNER_NAME_KEYWORDS = [
+    "홈쇼핑", "온스타일", "gsshop", "gs샵", "ns홈쇼핑", "cj온스타일", "cj대한통운",
+    "고객센터", "톡딜", "쿠팡", "11번가", "g마켓", "지마켓", "옥션", "티몬", "위메프",
+    "오늘의집", "현대이지웰", "이지웰", "롯데", "신세계", "이마트", "ssg", "네이버",
+    "카카오", "마켓컬리", "컬리", "배민", "알리", "택배", "기사", "대한통운", "한진",
+    "로젠", "우체국", "물류", "제안", "업체", "(주)", "주식회사", "마케팅", "광고",
+    "홍보", "거래처", "입점", "협력", "콜센터", "상담원", "유치원", "어린이집",
+    "학교", "병원", "의원", "한의원", "약국", "교회", "시청", "구청", "복지관", "센터"
+]
+PARTNER_NUM_PREFIXES = ("+8215", "+8216", "+8218", "+8270", "+8280")
+
+# 정상 프로세스 제외 1: 회수·수거·검수·시일소요 안내
+WAIT_PROCESS_KEYWORDS = [
+    "수거", "회수", "도착 시 확인", "도착시 확인", "도착 후 확인", "도착후 확인",
+    "품질", "검수", "연구소", "공장", "시일", "영업일", "소요", "반품 접수", "반품접수",
+    "교환 접수", "교환접수", "재출고", "익일 출고", "익일출고", "문앞 보관", "문 앞 보관",
+    "포장 후", "택배사 확인", "사고접수", "사고 접수", "보상 안내", "보상안내"
+]
+
+# 정상 프로세스 제외 2: 전화주문·입금확인 정상 흐름
+ORDER_PAYMENT_KEYWORDS = [
+    "입금확인", "입금 확인", "입금안내", "입금 안내", "가상계좌", "계좌번호", "무통장", "알리고"
+]
+
+# 핵심 하이라이트: 단순 확인 후 재안내 약속
+SIMPLE_CALLBACK_KEYWORDS = [
+    "확인 후 연락", "확인후 연락", "확인 후 재연락", "확인후 재연락",
+    "확인 후 안내", "확인후 안내", "확인 후 재안내", "확인후 재안내",
+    "확인 후 회신", "확인후 회신", "확인 후 문자", "확인후 문자",
+    "확인 예정", "확인예정", "재연락 예정", "재연락예정", "재안내 예정", "재안내예정",
+    "다시 연락", "추후 안내", "추후 연락", "확인해보고", "확인하고 연락", "유관부서 확인"
+]
+
+
+def _normalize_channel(medium_name, medium_type, has_meet, handle_type):
+    mn = (medium_name or "").strip().lower()
+    mt = (medium_type or "").strip().lower()
+    if mn in ("phonenumber", "phone_number", "phone") or mt in ("phonenumber", "phone_number", "phone") or has_meet:
+        return "전화"
+    if mn == "appnavertalk" or mt == "appnavertalk":
+        return "네이버톡톡"
+    if (handle_type or "").upper() == "AI":
+        return "채팅(AI)"
+    return "채팅"
+
+
+def _channel_group(ch):
+    if ch == "전화":
+        return "전화"
+    if ch == "네이버톡톡":
+        return "네이버톡톡"
+    return "채팅"
+
+
+def _is_partner(num, name, tags):
+    n_low = (name or "").strip().lower()
+    t_str = (tags or "").strip()
+    if any(k in n_low for k in PARTNER_NAME_KEYWORDS):
+        return True
+    if "마케팅문의" in t_str or "리셀러" in t_str:
+        return True
+    if num:
+        if num.startswith(PARTNER_NUM_PREFIXES):
+            return True
+        if not num.startswith("+8210"):
+            clean_name = (name or "").strip()
+            if not clean_name or clean_name == num or clean_name.startswith("+82") or len(clean_name) >= 5:
+                return True
+    return False
+
+
+def _mask_name(name):
+    s = (name or "").strip()
+    if not s or s.startswith("+82"):
+        return s[:6] + "****" if s.startswith("+82") else (s or "-")
+    if len(s) == 2:
+        return s[0] + "*"
+    if len(s) >= 3 and len(s) <= 4:
+        return s[0] + "*" * (len(s) - 2) + s[-1]
+    return s
+
+
+def _classify_pair(prev, curr):
+    # 1. 부재/미응대/인입후끊김/상담시간외 후 재인입
+    if (
+        prev["is_missed"]
+        or "인입후끊김" in prev["tags"]
+        or "부재" in prev["tags"]
+        or "상담시간외" in prev["tags"]
+    ):
+        return "missed_or_drop"
+
+    prev_text = f"{prev['action']} {prev['note']} {prev['desc']}"
+    curr_text = f"{curr['action']} {curr['note']} {curr['desc']}"
+
+    # 2. 정상 프로세스 제외 ①: 회수·수거·검수·시일소요 안내 + 사진첨부용 채팅링크 전환
+    if any(k in prev_text for k in WAIT_PROCESS_KEYWORDS):
+        return "excluded_wait_process"
+    if "채팅상담 링크" in prev_text and curr["channel"] == "채팅":
+        return "excluded_wait_process"
+
+    # 3. 정상 프로세스 제외 ②: 전화주문·입금확인 정상 흐름
+    if "전화주문" in prev["tags"] or any(k in prev_text for k in ORDER_PAYMENT_KEYWORDS) or any(k in curr_text for k in ORDER_PAYMENT_KEYWORDS):
+        return "excluded_order_payment"
+
+    # 4. ★ 핵심 하이라이트: 단순 확인 후 재안내 약속 재인입
+    if any(k in prev_text for k in SIMPLE_CALLBACK_KEYWORDS):
+        return "simple_callback"
+
+    # 5. 기타 응대 후 실질 재인입
+    return "other_answered"
+
+
+def _parse_dt(ts):
+    if not ts:
+        return None
+    s = str(ts).strip()
+    for n, fmt in ((19, "%Y-%m-%d %H:%M:%S"), (19, "%Y-%m-%dT%H:%M:%S"), (16, "%Y-%m-%d %H:%M")):
+        try:
+            return datetime.strptime(s[:n], fmt)
+        except Exception:
+            continue
+    return None
+
+
+def compute_recontact_analytics(conn, min_date="2026-01-01"):
+    """
+    SQLite 연결에서 전 채널(전화+채팅+네이버톡톡) 통합 재인입율 데이터를 계산해
+    대시보드(data.js)용 딕셔너리를 반환합니다.
+    """
+    cur = conn.cursor()
+
+    # 0. userchat 컬럼 존재 여부 확인
+    uc_cols = {r[1] for r in cur.execute("PRAGMA table_info(userchat)").fetchall()}
+    has_uid_col = "userId" in uc_cols
+    has_reop_col = "reopened" in uc_cols
+
+    uid_expr = "u.userId" if has_uid_col else "''"
+    reop_expr = "COALESCE(u.reopened, 0)" if has_reop_col else "0"
+    reop_cnt_expr = "COALESCE(u.reopenCount, 0)" if has_reop_col else "0"
+
+    # 1. standard_meet 인바운드 매핑 (user_chat_id -> 대표 인바운드 콜 정보, 그리고 userchat에 없는 독립 콜도 수집)
+    cur.execute("""
+        SELECT meet_key, user_chat_id, started_at, from_number, is_answered, is_missed,
+               month, week, week_start_date
+        FROM standard_meet
+        WHERE is_inbound = 1 AND started_at >= ?
+        ORDER BY started_at
+    """, (min_date,))
+    meet_by_uc = defaultdict(list)
+    orphan_meets = []
+    for r in cur.fetchall():
+        m_obj = {
+            "meet_key": r[0], "uc_id": r[1] or "", "started_at": r[2],
+            "from_number": (r[3] or "").strip(), "is_answered": r[4] or 0,
+            "is_missed": r[5] or 0, "month": r[6] or "", "week": r[7] or "",
+            "week_start_date": r[8] or ""
+        }
+        if m_obj["uc_id"]:
+            meet_by_uc[m_obj["uc_id"]].append(m_obj)
+        else:
+            orphan_meets.append(m_obj)
+
+    # 2. userchat (인바운드 + description 조인) 로드
+    cur.execute(f"""
+        SELECT
+            u.id, u.managedAt, u.name, u.tags, u.tag_a, u.tag_b, u.tag_c,
+            u.direction, u.mediumName, u.mediumType, u.handle_type, u.description,
+            u.month, u.week, u.week_start_date,
+            {uid_expr} as user_id, {reop_expr} as reopened, {reop_cnt_expr} as reopen_cnt,
+            d.customer_issue, d.cs_action, d.special_note, d.order_no
+        FROM userchat u
+        LEFT JOIN userchat_description d ON u.id = d.id
+        WHERE u.managedAt >= ?
+          AND LOWER(COALESCE(u.direction, 'inbound')) != 'outbound'
+          AND COALESCE(u.tag_c, '') NOT IN ('테스트', '오발신')
+        ORDER BY u.managedAt
+    """, (min_date,))
+
+    raw_events = []
+    seen_uc_ids = set()
+    phone_to_uid = {}
+
+    for r in cur.fetchall():
+        uc_id = r[0]
+        seen_uc_ids.add(uc_id)
+        dt = _parse_dt(r[1])
+        if not dt:
+            continue
+
+        uid = (r[15] or "").strip()
+        meets = meet_by_uc.get(uc_id, [])
+        from_num = ""
+        is_missed = False
+        if meets:
+            from_num = next((m["from_number"] for m in meets if m["from_number"]), "")
+            # 모든 인바운드 콜이 미응대였을 때 부재로 판단
+            is_missed = all(m["is_answered"] == 0 for m in meets)
+
+        if uid and from_num:
+            phone_to_uid[from_num] = uid
+
+        ch_detail = _normalize_channel(r[8], r[9], bool(meets), r[10])
+        ch_group = _channel_group(ch_detail)
+        name = (r[2] or "").strip()
+        tags = (r[3] or "").strip()
+        partner_flag = _is_partner(from_num, name, tags)
+
+        raw_events.append({
+            "id": uc_id,
+            "dt": dt,
+            "dt_str": dt.strftime("%Y-%m-%d %H:%M"),
+            "month": r[12] or dt.strftime("%Y-%m"),
+            "week": r[13] or "",
+            "week_start": r[14] or "",
+            "user_id": uid,
+            "from_number": from_num,
+            "order_no": (r[21] or "").strip(),
+            "name": name,
+            "channel": ch_group,
+            "channel_detail": ch_detail,
+            "tags": tags,
+            "tag_a": r[4] or "",
+            "tag_b": r[5] or "",
+            "tag_c": r[6] or "",
+            "desc": r[11] or "",
+            "issue": r[18] or "",
+            "action": r[19] or "",
+            "note": r[20] or "",
+            "is_missed": is_missed,
+            "reopened": r[16] or 0,
+            "reopen_cnt": r[17] or 0,
+            "is_partner": partner_flag,
+        })
+
+    # 3. userchat에 없는 독립 standard_meet 인바운드 콜도 추가 (전화 부재중 등)
+    for uc_id, m_list in meet_by_uc.items():
+        if uc_id in seen_uc_ids:
+            continue
+        for m in m_list:
+            dt = _parse_dt(m["started_at"])
+            if not dt:
+                continue
+            from_num = m["from_number"]
+            raw_events.append({
+                "id": m["meet_key"],
+                "dt": dt,
+                "dt_str": dt.strftime("%Y-%m-%d %H:%M"),
+                "month": m["month"] or dt.strftime("%Y-%m"),
+                "week": m["week"] or "",
+                "week_start": m["week_start_date"] or "",
+                "user_id": phone_to_uid.get(from_num, ""),
+                "from_number": from_num,
+                "order_no": "",
+                "name": from_num,
+                "channel": "전화",
+                "channel_detail": "전화",
+                "tags": "부재/미응대" if m["is_missed"] else "",
+                "tag_a": "", "tag_b": "", "tag_c": "",
+                "desc": "", "issue": "", "action": "", "note": "",
+                "is_missed": bool(m["is_missed"] or not m["is_answered"]),
+                "reopened": 0, "reopen_cnt": 0,
+                "is_partner": _is_partner(from_num, "", ""),
+            })
+
+    # 4. 전화번호 ↔ userId 교차 보강 & 통합 고객키(cust_key) 생성
+    for ev in raw_events:
+        if not ev["user_id"] and ev["from_number"] and ev["from_number"] in phone_to_uid:
+            ev["user_id"] = phone_to_uid[ev["from_number"]]
+
+        if ev["user_id"]:
+            ev["cust_key"] = f"uid:{ev['user_id']}"
+            ev["id_type"] = "userId"
+        elif ev["from_number"]:
+            ev["cust_key"] = f"tel:{ev['from_number']}"
+            ev["id_type"] = "phone"
+        elif ev["order_no"] and len(ev["order_no"]) >= 6:
+            ev["cust_key"] = f"ord:{ev['order_no']}"
+            ev["id_type"] = "order"
+        else:
+            ev["cust_key"] = ""
+            ev["id_type"] = "none"
+
+    # 동일 user_id의 중복 전화(1분 이내 같은 chat_id 내 다중 meet)는 이미 chat_id 단위로 통합됨.
+    # 고객별 시간순 정렬
+    by_cust = defaultdict(list)
+    for ev in raw_events:
+        if ev["cust_key"]:
+            by_cust[ev["cust_key"]].append(ev)
+    for k in by_cust:
+        by_cust[k].sort(key=lambda x: x["dt"])
+
+    def build_window_result(days):
+        delta = timedelta(days=days)
+
+        def empty_bucket():
+            return {
+                "total_inbound": 0,
+                "customer_total": 0,
+                "customer_identifiable": 0,
+                "partner_total": 0,
+                "partner_recontact": 0,
+                "raw_recontact": 0,
+                "excluded_wait_process": 0,
+                "excluded_order_payment": 0,
+                "missed_or_drop": 0,
+                "simple_callback": 0,
+                "other_answered": 0,
+                "real_recontact": 0,       # simple_callback + other_answered
+                "adj_total_recontact": 0,  # missed_or_drop + real_recontact
+                "reopened_chats": 0,
+            }
+
+        overall = empty_bucket()
+        by_month = defaultdict(empty_bucket)
+        by_week = defaultdict(empty_bucket)
+        by_channel = defaultdict(empty_bucket)
+
+        transitions_real = Counter()       # "전화 → 전화", "채팅 → 전화" 등 (실질 재인입 기준)
+        transitions_all = Counter()        # 조정 전체(부재+실질) 기준
+        top_tags_real = Counter()
+        top_tags_simple = Counter()
+        partner_names = Counter()
+        cases_list = []
+
+        # 전체 모수 집계
+        for ev in raw_events:
+            m = ev["month"]
+            w = ev["week"]
+            ch = ev["channel"]
+            targets = [overall, by_month[m], by_channel[ch]]
+            if w:
+                targets.append(by_week[w])
+            for b in targets:
+                b["total_inbound"] += 1
+                if ev["is_partner"]:
+                    b["partner_total"] += 1
+                else:
+                    b["customer_total"] += 1
+                    if ev["cust_key"]:
+                        b["customer_identifiable"] += 1
+                    if ev["reopened"]:
+                        b["reopened_chats"] += 1
+
+        # 재인입 판정
+        for cust_key, evs in by_cust.items():
+            for i in range(1, len(evs)):
+                prev, curr = evs[i - 1], evs[i]
+                diff = curr["dt"] - prev["dt"]
+                if diff > delta:
+                    continue
+
+                m = curr["month"]
+                w = curr["week"]
+                ch = curr["channel"]
+                targets = [overall, by_month[m], by_channel[ch]]
+                if w:
+                    targets.append(by_week[w])
+
+                if curr["is_partner"] or prev["is_partner"]:
+                    for b in targets:
+                        b["partner_recontact"] += 1
+                    partner_names[curr["name"] or curr["from_number"] or "기타제휴사"] += 1
+                    continue
+
+                cat = _classify_pair(prev, curr)
+                for b in targets:
+                    b["raw_recontact"] += 1
+                    if cat == "excluded_wait_process":
+                        b["excluded_wait_process"] += 1
+                    elif cat == "excluded_order_payment":
+                        b["excluded_order_payment"] += 1
+                    elif cat == "missed_or_drop":
+                        b["missed_or_drop"] += 1
+                        b["adj_total_recontact"] += 1
+                    elif cat == "simple_callback":
+                        b["simple_callback"] += 1
+                        b["real_recontact"] += 1
+                        b["adj_total_recontact"] += 1
+                    elif cat == "other_answered":
+                        b["other_answered"] += 1
+                        b["real_recontact"] += 1
+                        b["adj_total_recontact"] += 1
+
+                if cat in ("missed_or_drop", "simple_callback", "other_answered"):
+                    trans_key = f"{prev['channel']} → {curr['channel']}"
+                    transitions_all[trans_key] += 1
+
+                if cat in ("simple_callback", "other_answered"):
+                    trans_key = f"{prev['channel']} → {curr['channel']}"
+                    transitions_real[trans_key] += 1
+                    tag_label = prev["tags"] or curr["tags"] or "미분류"
+                    top_tags_real[tag_label] += 1
+                    if cat == "simple_callback":
+                        top_tags_simple[tag_label] += 1
+
+                # 상세 드릴다운용 케이스 저장 (핵심 관리 대상 + 제외 대상 일부)
+                if cat in ("simple_callback", "other_answered", "missed_or_drop", "excluded_wait_process", "excluded_order_payment"):
+                    cases_list.append({
+                        "dt": curr["dt_str"],
+                        "month": m,
+                        "week": w,
+                        "hours": round(diff.total_seconds() / 3600, 1),
+                        "category": cat,
+                        "customer": _mask_name(curr["name"] or prev["name"]),
+                        "prev_channel": prev["channel"],
+                        "curr_channel": curr["channel"],
+                        "cross_channel": prev["channel"] != curr["channel"],
+                        "prev_dt": prev["dt_str"],
+                        "prev_tags": prev["tags"][:60],
+                        "curr_tags": curr["tags"][:60],
+                        "prev_action": (prev["action"] or prev["desc"])[:120],
+                        "curr_issue": (curr["issue"] or curr["desc"])[:120],
+                    })
+
+        def finalize_bucket(b):
+            denom = b["customer_identifiable"] if b["customer_identifiable"] > 0 else b["customer_total"]
+            b["coverage_pct"] = round(b["customer_identifiable"] / b["customer_total"] * 100, 1) if b["customer_total"] > 0 else 0.0
+            b["raw_rate"] = round(b["raw_recontact"] / denom * 100, 2) if denom > 0 else 0.0
+            b["excluded_total"] = b["excluded_wait_process"] + b["excluded_order_payment"]
+            b["excluded_rate"] = round(b["excluded_total"] / denom * 100, 2) if denom > 0 else 0.0
+            b["missed_rate"] = round(b["missed_or_drop"] / denom * 100, 2) if denom > 0 else 0.0
+            b["real_rate"] = round(b["real_recontact"] / denom * 100, 2) if denom > 0 else 0.0
+            b["simple_callback_rate"] = round(b["simple_callback"] / denom * 100, 2) if denom > 0 else 0.0
+            b["other_answered_rate"] = round(b["other_answered"] / denom * 100, 2) if denom > 0 else 0.0
+            b["adj_total_rate"] = round(b["adj_total_recontact"] / denom * 100, 2) if denom > 0 else 0.0
+            b["partner_recontact_rate"] = round(b["partner_recontact"] / b["partner_total"] * 100, 2) if b["partner_total"] > 0 else 0.0
+            return b
+
+        finalize_bucket(overall)
+        by_month_sorted = {k: finalize_bucket(by_month[k]) for k in sorted(by_month.keys())}
+        by_week_sorted = {k: finalize_bucket(by_week[k]) for k in sorted(by_week.keys())}
+        by_channel_out = {k: finalize_bucket(by_channel[k]) for k in ["전화", "채팅", "네이버톡톡"] if k in by_channel}
+
+        # 최근순 정렬 후 상위 400건(단순확인 약속은 전부 포함 + 최근 실질/부재/제외 케이스)
+        cases_list.sort(key=lambda x: x["dt"], reverse=True)
+        priority_cases = [c for c in cases_list if c["category"] == "simple_callback"]
+        other_cases = [c for c in cases_list if c["category"] != "simple_callback"][:350]
+        merged_cases = sorted(priority_cases + other_cases, key=lambda x: x["dt"], reverse=True)
+
+        return {
+            "window_days": days,
+            "summary": overall,
+            "by_month": by_month_sorted,
+            "by_week": by_week_sorted,
+            "by_channel": by_channel_out,
+            "transitions_real": [{"pair": k, "count": v} for k, v in transitions_real.most_common(12)],
+            "transitions_all": [{"pair": k, "count": v} for k, v in transitions_all.most_common(12)],
+            "top_tags_real": [{"tag": k, "count": v} for k, v in top_tags_real.most_common(15)],
+            "top_tags_simple": [{"tag": k, "count": v} for k, v in top_tags_simple.most_common(10)],
+            "top_partners": [{"name": k, "count": v} for k, v in partner_names.most_common(15)],
+            "cases": merged_cases,
+        }
+
+    return {
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "min_date": min_date,
+        "criteria": {
+            "channels": ["전화", "채팅", "네이버톡톡"],
+            "partner_policy": "KPI 모수/재인입 제외, 건수 별도 표시",
+            "excluded_processes": ["회수·수거·검수·시일소요 안내", "전화주문·입금확인 정상 흐름"],
+            "kpi_structure": "A안 (부재/미응대 재인입 분리 + 응대 완료 후 실질 재인입 내 '단순 확인 후 재안내' 하이라이트)",
+        },
+        "windows": {
+            "7d": build_window_result(7),
+            "3d": build_window_result(3),
+        },
+    }
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.stdout.encoding != "utf-8":
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+    db_path = r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\db\channeltalk_voc.db"
+    conn = sqlite3.connect(db_path)
+    res = compute_recontact_analytics(conn, min_date="2026-01-01")
+    conn.close()
+
+    for wk in ("7d", "3d"):
+        w = res["windows"][wk]
+        s = w["summary"]
+        print(f"\n==================== [{wk} 기준 | 전 채널 통합 (2026년)] ====================")
+        print(f"전체 인바운드: {s['total_inbound']:,}건 | 일반고객: {s['customer_total']:,}건 (식별가능: {s['customer_identifiable']:,}건, {s['coverage_pct']}%) | 제휴사: {s['partner_total']:,}건")
+        print(f"  [제휴사/택배/업체 재인입 (별도표시)]: {s['partner_recontact']:,}건 ({s['partner_recontact_rate']}%)")
+        print(f"  [정상 프로세스 제외]: {s['excluded_total']:,}건 ({s['excluded_rate']}%) = 회수/시일소요 {s['excluded_wait_process']:,}건 + 전화주문/입금 {s['excluded_order_payment']:,}건")
+        print(f"  ★ 부재/미응대/끊김 후 재인입: {s['missed_or_drop']:,}건 ({s['missed_rate']}%)")
+        print(f"  ★ 응대 완료 후 실질 재인입: {s['real_recontact']:,}건 ({s['real_rate']}%)")
+        print(f"     ├─ 단순 확인 후 재안내 약속: {s['simple_callback']:,}건 ({s['simple_callback_rate']}%)")
+        print(f"     └─ 기타 응대 후 재인입: {s['other_answered']:,}건 ({s['other_answered_rate']}%)")
+        print(f"  ★ 조정 전체 재인입 (부재+실질): {s['adj_total_recontact']:,}건 ({s['adj_total_rate']}%)")
+        print("  [채널 전환 TOP 6 (실질 재인입)]:", [(x["pair"], x["count"]) for x in w["transitions_real"][:6]])
+        print("  [채널별 실질 재인입율]:", {k: f"{v['real_recontact']}/{v['customer_identifiable']} ({v['real_rate']}%)" for k, v in w["by_channel"].items()})
+        if wk == "7d":
+            print("\n  [월별 추이 (식별율 / 실질재인입율 / 단순확인약속 / 부재재인입율 / 제휴사재인입)]:")
+            for m, mv in w["by_month"].items():
+                print(f"    {m}: 식별 {mv['coverage_pct']:5.1f}% | 실질 {mv['real_recontact']:3d}건 ({mv['real_rate']:4.2f}%) [단순확인 {mv['simple_callback']:2d}건] | 부재 {mv['missed_or_drop']:3d}건 ({mv['missed_rate']:4.2f}%) | 제휴사 {mv['partner_recontact']:2d}건")

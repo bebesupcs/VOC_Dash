@@ -511,9 +511,16 @@ def ensure_db_schema(conn):
         report_date TEXT,
         is_after_hours INTEGER,
         is_weekend INTEGER,
-        operation_status TEXT
+        operation_status TEXT,
+        userId TEXT,
+        reopened INTEGER,
+        reopenCount INTEGER
     )
     """)
+    existing_uc_cols = {r[1] for r in cur.execute("PRAGMA table_info(userchat)").fetchall()}
+    for col_name, col_type in [("userId", "TEXT"), ("reopened", "INTEGER"), ("reopenCount", "INTEGER")]:
+        if col_name not in existing_uc_cols:
+            cur.execute(f"ALTER TABLE userchat ADD COLUMN {col_name} {col_type}")
 
     cur.execute("""
     CREATE TABLE IF NOT EXISTS userchat_description (
@@ -876,6 +883,9 @@ def sync_user_chats(client, conn, sync_days_back=45, batch_size=200, full_sync=F
                     business_fields["is_after_hours"],
                     business_fields["is_weekend"],
                     business_fields["operation_status"],
+                    clean_id(chat.get("userId")),
+                    1 if chat.get("reopened") else 0,
+                    int(chat.get("reopenCount") or 0),
                 ))
 
                 # description 파싱 레코드 생성
@@ -912,7 +922,7 @@ def sync_user_chats(client, conn, sync_days_back=45, batch_size=200, full_sync=F
                         week_start_date, week_end_date, quarter, __schema_year, __source_file,
                         __source_path, __source_sheet, __file_modified_time, __imported_at,
                         __row_hash, business_date, report_date, is_after_hours, is_weekend,
-                        operation_status
+                        operation_status, userId, reopened, reopenCount
                     ) VALUES (
                         ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?, ?,
@@ -922,7 +932,7 @@ def sync_user_chats(client, conn, sync_days_back=45, batch_size=200, full_sync=F
                         ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?, ?,
-                        ?
+                        ?, ?, ?, ?
                     )
                 """, userchat_rows)
 

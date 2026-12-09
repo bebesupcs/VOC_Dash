@@ -1119,7 +1119,10 @@ def create_tables(conn):
         __source_sheet TEXT,
         __file_modified_time TEXT,
         __imported_at TEXT,
-        __row_hash TEXT
+        __row_hash TEXT,
+        userId TEXT,
+        reopened INTEGER,
+        reopenCount INTEGER
     )
     """)
 
@@ -1884,6 +1887,9 @@ def process_userchat(conn, df, path, sheet):
         "is_non_phone_inbound": first_col(df, ["is_non_phone_inbound", "isNonPhoneInbound"]),
         "closedAt": first_col(df, ["closedAt"]),
         "profile_csat": first_col(df, ["profile.csat", "profile_csat"]),
+        "userId": first_col(df, ["userId", "user_id", "user.id"]),
+        "reopened": first_col(df, ["reopened"]),
+        "reopenCount": first_col(df, ["reopenCount", "reopen_count"]),
     }
 
     inserted = updated = skipped = 0
@@ -1998,6 +2004,9 @@ def process_userchat(conn, df, path, sheet):
             "week_end_date": parts["week_end_date"],
             "quarter": parts["quarter"],
             "__schema_year": schema_year,
+            "userId": clean_id(get_value(row, cols["userId"])),
+            "reopened": int(clean_flag(get_value(row, cols["reopened"]), default=0) or 0),
+            "reopenCount": int(clean_number(get_value(row, cols["reopenCount"])) or 0),
         }
 
         result = upsert(conn, "userchat", add_meta(data, path, sheet), "id")

@@ -301,7 +301,7 @@
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
-    aside, #appSidebar, #dashboardView, #qualityView, #deliveryView, #serviceView, #channelView, #compensationView,
+    aside, #appSidebar, #dashboardView, #qualityView, #deliveryView, #serviceView, #channelView, #compensationView, #recontactView,
     #reportActionButtons, #reportPrint, #reportExportExcel, #reportExportPdf,
     .is-print-hidden, .pillar-comment-form, .delete-comment-btn, .add-comment-btn, .group\/tip,
     main > p.text-center, #authLoginPage, header, #periodControls, #openSidebarBtn, #mobileActiveTabBadge, #toastContainer {
@@ -889,6 +889,18 @@
 
 
           <span class="text-sm">💰</span> 6. 품질보상 리스트
+
+
+
+        </button>
+
+
+
+        <button data-view="recontact" class="view-tab w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-left transition">
+
+
+
+          <span class="text-sm">🔁</span> 7. 재인입 분석
 
 
 
@@ -8164,6 +8176,8 @@
 
 
 
+  <div id="recontactView" hidden></div>
+
   <div id="reportView" hidden>
 
 
@@ -9033,7 +9047,8 @@
 
 <script src="data.js?v=20261113_1155"></script>
 <script src="engine.js?v=20261123_1630"></script>
-<script src="render.js?v=20261202_1505"></script>
+<script src="recontact.js?v=20261209_1555"></script>
+<script src="render.js?v=20261209_1555"></script>
 
 <script>
 

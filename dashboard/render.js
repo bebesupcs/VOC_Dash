@@ -10863,7 +10863,7 @@ function switchView(view) {
     window.history.replaceState({}, "", url.toString());
   } catch (e) {}
 
-  const viewIds = ["dashboardView", "qualityView", "deliveryView", "serviceView", "channelView", "compensationView", "reportView"];
+  const viewIds = ["dashboardView", "qualityView", "deliveryView", "serviceView", "channelView", "compensationView", "recontactView", "reportView"];
   viewIds.forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.hidden = true;
@@ -10882,6 +10882,7 @@ function switchView(view) {
     service: "서비스 클레임",
     channel: "상담/채널 상세",
     compensation: "품질보상 리스트",
+    recontact: "옴니채널 재인입 분석",
     report: "리포트 추출"
   };
   const mobileActiveTabBadge = document.getElementById("mobileActiveTabBadge");
@@ -10899,6 +10900,7 @@ function switchView(view) {
   else if (view === "service") renderService();
   else if (view === "channel") renderChannel();
   else if (view === "compensation") renderCompensation();
+  else if (view === "recontact" && typeof window.renderRecontact === "function") window.renderRecontact();
   else if (view === "report") renderReport();
 }
 window.switchView = switchView;
@@ -11018,6 +11020,7 @@ function init() {
     else if (currentView === "service") renderService();
     else if (currentView === "channel") renderChannel();
     else if (currentView === "compensation") renderCompensation();
+    else if (currentView === "recontact" && typeof window.renderRecontact === "function") window.renderRecontact();
     else renderAll();
   }
 
@@ -11126,6 +11129,7 @@ function init() {
     else if (currentView === "service") renderService();
     else if (currentView === "channel") renderChannel();
     else if (currentView === "compensation") renderCompensation();
+    else if (currentView === "recontact" && typeof window.renderRecontact === "function") window.renderRecontact();
     else renderAll();
   });
   const exportBtnEl = document.getElementById("exportBtn");
@@ -12082,7 +12086,7 @@ function init() {
       }
 
       // 2. 뷰(View / Tab) 복원 (새로고침 시 보고 있던 페이지 그대로 유지)
-      const validViews = ["dashboard", "quality", "delivery", "service", "channel", "compensation", "report"];
+      const validViews = ["dashboard", "quality", "delivery", "service", "channel", "compensation", "recontact", "report"];
       const isPrint = urlParams.get("print") === "true" || document.documentElement.classList.contains("is-print-mode");
       if (isPrint && typeof Chart !== "undefined" && Chart.defaults) {
         Chart.defaults.animation = false;
