@@ -632,9 +632,19 @@
     }
   }
 
+  function isAdminUser() {
+    try {
+      const u = typeof window.getCurrentUser === "function" ? window.getCurrentUser() : null;
+      return !!(u && u.role === "admin");
+    } catch (e) {
+      return false;
+    }
+  }
+
   function renderCasesTable(winData, ctx) {
     const wrap = document.getElementById("rcCasesWrap");
     if (!wrap) return;
+    const isAdmin = isAdminUser();
 
     const q = (rcSearchQuery || "").trim().toLowerCase();
     const list = (winData.cases || []).filter((c) => {
@@ -648,7 +658,8 @@
       if (rcChannelFilter !== "all" && rcChannelFilter !== "cross" && c.curr_channel !== rcChannelFilter) return false;
       if (rcAgentFilter !== "all" && c.prev_agent !== rcAgentFilter && c.curr_agent !== rcAgentFilter) return false;
       if (q) {
-        const hay = `${c.customer} ${c.prev_agent || ""} ${c.curr_agent || ""} ${c.prev_tags} ${c.curr_tags} ${c.prev_action} ${c.curr_issue}`.toLowerCase();
+        const custSearch = isAdmin ? (c.customer_full || c.customer || "") : (c.customer || "");
+        const hay = `${custSearch} ${c.prev_agent || ""} ${c.curr_agent || ""} ${c.prev_tags} ${c.curr_tags} ${c.prev_action} ${c.curr_issue}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -678,6 +689,7 @@
           prevAg === currAg
             ? `<span class="inline-block rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700">${prevAg}</span>`
             : `<div class="text-[10px] leading-snug"><span class="text-zinc-500">직전</span> <strong class="text-zinc-800">${prevAg}</strong></div><div class="text-[10px] leading-snug mt-0.5"><span class="text-teal-600">재인입</span> <strong class="text-teal-800">${currAg}</strong></div>`;
+        const displayCust = isAdmin ? (c.customer_full || c.customer || "-") : (c.customer || "-");
         return `
           <tr class="border-b border-black/5 hover:bg-zinc-50/80 align-top">
             <td class="py-3 px-2 text-[11px] text-zinc-600 whitespace-nowrap font-mono">
@@ -691,9 +703,12 @@
               <div>${esc(c.prev_channel)} → ${esc(c.curr_channel)}${crossBadge}</div>
               <div class="mt-1">${agentHtml}</div>
             </td>
-            <td class="py-3 px-2 text-xs font-semibold text-zinc-800 whitespace-nowrap">${esc(c.customer)}</td>
+            <td class="py-3 px-2 text-xs font-semibold text-zinc-800 whitespace-nowrap">${esc(displayCust)}</td>
             <td class="py-3 px-2 text-[11px] text-zinc-600 min-w-[260px] max-w-md break-words">
-              <div class="font-semibold text-zinc-800 mb-1">[${esc(c.prev_tags || "-")}]</div>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="font-semibold text-zinc-800">[${esc(c.prev_tags || "-")}]</span>
+                <span class="text-[10px] text-zinc-400 font-mono shrink-0">${esc(c.prev_dt || "")}</span>
+              </div>
               <div class="text-zinc-600 space-y-0.5">${formatMemoLines(c.prev_action)}</div>
             </td>
             <td class="py-3 px-2 text-[11px] text-zinc-600 min-w-[260px] max-w-md break-words">
