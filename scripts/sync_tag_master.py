@@ -27,7 +27,13 @@ if sys.stdout.encoding != 'utf-8':
 
 SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1l-eDWHv_RJsE1Y36ggyrd3lurbbqaEUSDiEnbCSfV1o/export?format=csv&gid=345810278"
 BASE_DIR = Path(__file__).resolve().parent.parent
-X_BASE = Path(r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황")
+CANDIDATE_BASES = [
+    Path("/data"),
+    Path("/volume1/data/11. VOC, CCM 자료 등/1. VOC 불만접수현황"),
+    Path("/volume1/DATA/11. VOC, CCM 자료 등/1. VOC 불만접수현황"),
+    Path(r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황"),
+]
+X_BASE = next((p for p in CANDIDATE_BASES if p.exists()), CANDIDATE_BASES[-1])
 DB_PATH = X_BASE / "db" / "channeltalk_voc.db"
 LOCAL_CACHE_CSV = BASE_DIR / "dashboard" / "google_tag_master_cache.csv"
 
@@ -95,16 +101,9 @@ def sync_tag_master_to_db(log_func=print):
 
     has_changed = (csv_text.strip() != prev_csv.strip())
 
-    # 캐시 갱신
-    try:
-        with open(LOCAL_CACHE_CSV, "w", encoding="utf-8") as f:
-            f.write(csv_text)
-    except Exception as e:
-        pass
-
     if not DB_PATH.exists():
         log_func(f"  ❌ DB 파일을 찾을 수 없습니다: {DB_PATH}")
-        return has_changed, len(parsed_items)
+        return False, 0
 
     conn = sqlite3.connect(str(DB_PATH), timeout=30)
     cur = conn.cursor()
@@ -143,6 +142,13 @@ def sync_tag_master_to_db(log_func=print):
 
     conn.commit()
     conn.close()
+
+    # DB 반영 성공 후에만 로컬 캐시 갱신
+    try:
+        with open(LOCAL_CACHE_CSV, "w", encoding="utf-8") as f:
+            f.write(csv_text)
+    except Exception:
+        pass
 
     elapsed = time.time() - t0
     if has_changed:

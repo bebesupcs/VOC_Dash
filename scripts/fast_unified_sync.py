@@ -440,8 +440,10 @@ def run_fast_patch(force_export=False, sync_api=False, api_days=7):
     # 1. 구글 스프레드시트 태그 마스터 동기화
     tag_changed = False
     try:
-        from sync_tag_master import sync_tag_master_to_db
-        tag_changed, _ = sync_tag_master_to_db(lambda m: log(m, log_file))
+        import importlib
+        import sync_tag_master
+        importlib.reload(sync_tag_master)
+        tag_changed, _ = sync_tag_master.sync_tag_master_to_db(lambda m: log(m, log_file))
     except Exception as e:
         log(f"  ⚠️ 구글 시트 태그 마스터 동기화 건너뜀: {e}", log_file)
 
