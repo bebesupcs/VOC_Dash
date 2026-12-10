@@ -484,11 +484,13 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                     if ev["reopened"]:
                         b["reopened_chats"] += 1
 
-            if not ev["is_partner"] and ev["reopened"] == 1:
+            # 동일 채팅방 재오픈(reopened=1): 전화 채널의 내부 메모 수정용 재오픈은 제외, 순수 채팅/톡톡만 집계
+            if not ev["is_partner"] and ev["reopened"] == 1 and ch != "전화":
                 text_n = _norm(f"{ev['action']} {ev['note']} {ev['desc']}")
-                is_wait = any(k in text_n for k in WAIT_PROCESS_KW)
+                is_wait = any(k in text_n for k in WAIT_PROCESS_KW) or any(k in text_n for k in WAIT_SCHEDULE_KW)
                 is_pay = "전화주문" in ev["tags"] or any(k in text_n for k in ORDER_PAYMENT_KW)
-                if not is_wait and not is_pay:
+                is_info = any(k in text_n for k in INFO_PHOTO_PREV_KW) or any(k in text_n for k in INFO_PHOTO_CURR_KW)
+                if not is_wait and not is_pay and not is_info:
                     for b in targets:
                         b["raw_recontact"] += 1
                         b["chat_reopen"] += 1
