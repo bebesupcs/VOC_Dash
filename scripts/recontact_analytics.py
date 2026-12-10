@@ -188,8 +188,27 @@ def _classify_pair(prev, curr, diff_hours=0.0, has_recent_missed_outbound=False)
     if any(k in prev_n for k in WAIT_SCHEDULE_KW):
         return "excluded_wait_process"
 
-    # 7. 순수 기타 응대 완료 후 실질 재인입
-    return "other_answered"
+    # 7. ★ v4 심층 세분화: 모호한 '기타 응대후'를 3가지 명확한 성격으로 분리
+    curr_is_claim = (
+        curr["tag_a"] == "클레임(공통)"
+        or (curr["tags"] and not curr["tags"].startswith("단순/") and not curr["tags"].startswith("콜/"))
+    )
+    if curr_is_claim:
+        return "claim_escalation"
+
+    same_topic = (
+        "재통화" in curr_tags_n
+        or (prev["tag_b"] and curr["tag_b"] and prev["tag_b"] == curr["tag_b"])
+        or (prev["tags"] and curr["tags"] and prev["tags"] == curr["tags"])
+    )
+    if same_topic:
+        return "same_topic_followup"
+
+    # 직전과 중분류(tag_b)가 전혀 다르고, 클레임·재통화도 아닌 별개 주제 신규 문의
+    if prev["tag_b"] and curr["tag_b"] and prev["tag_b"] != curr["tag_b"]:
+        return "excluded_diff_topic"
+
+    return "same_topic_followup"
 
 
 def _parse_dt(ts):
@@ -420,11 +439,14 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                 "excluded_info_photo": 0,
                 "excluded_outbound_callback": 0,
                 "excluded_bot_ivr": 0,
+                "excluded_diff_topic": 0,
                 "missed_or_drop": 0,
                 "missed_burst_deduped": 0,
+                "claim_escalation": 0,
                 "simple_callback": 0,
                 "simple_callback_no_ob": 0,
                 "chat_reopen": 0,
+                "same_topic_followup": 0,
                 "other_answered": 0,
                 "real_recontact": 0,
                 "adj_total_recontact": 0,
@@ -484,6 +506,8 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                         "category": "chat_reopen",
                         "customer": _mask_name(ev["name"]),
                         "customer_full": (ev["name"] or "-"),
+                        "prev_id": ev["id"],
+                        "curr_id": ev["id"],
                         "prev_agent": ev["agent"],
                         "curr_agent": ev["agent"],
                         "prev_channel": ch,
@@ -556,8 +580,14 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                         b["excluded_outbound_callback"] += 1
                     elif cat == "excluded_bot_ivr":
                         b["excluded_bot_ivr"] += 1
+                    elif cat == "excluded_diff_topic":
+                        b["excluded_diff_topic"] += 1
                     elif cat == "missed_or_drop":
                         b["missed_or_drop"] += 1
+                        b["adj_total_recontact"] += 1
+                    elif cat == "claim_escalation":
+                        b["claim_escalation"] += 1
+                        b["real_recontact"] += 1
                         b["adj_total_recontact"] += 1
                     elif cat == "simple_callback":
                         b["simple_callback"] += 1
@@ -565,16 +595,21 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                             b["simple_callback_no_ob"] += 1
                         b["real_recontact"] += 1
                         b["adj_total_recontact"] += 1
+                    elif cat == "same_topic_followup":
+                        b["same_topic_followup"] += 1
+                        b["other_answered"] += 1
+                        b["real_recontact"] += 1
+                        b["adj_total_recontact"] += 1
                     elif cat == "other_answered":
                         b["other_answered"] += 1
                         b["real_recontact"] += 1
                         b["adj_total_recontact"] += 1
 
-                if cat in ("missed_or_drop", "simple_callback", "other_answered"):
+                if cat in ("missed_or_drop", "claim_escalation", "simple_callback", "same_topic_followup", "other_answered"):
                     trans_key = f"{prev['channel']} → {curr['channel']}"
                     transitions_all[trans_key] += 1
 
-                if cat in ("simple_callback", "other_answered"):
+                if cat in ("claim_escalation", "simple_callback", "same_topic_followup", "other_answered"):
                     trans_key = f"{prev['channel']} → {curr['channel']}"
                     transitions_real[trans_key] += 1
                     tag_label = prev["tags"] or curr["tags"] or "미분류"
@@ -590,6 +625,8 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                     "category": cat,
                     "customer": _mask_name(curr["name"] or prev["name"]),
                     "customer_full": (curr["name"] or prev["name"] or "-"),
+                    "prev_id": prev["id"],
+                    "curr_id": curr["id"],
                     "prev_agent": prev["agent"],
                     "curr_agent": curr["agent"],
                     "prev_channel": prev["channel"],
@@ -613,12 +650,15 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                 + b["excluded_info_photo"]
                 + b["excluded_outbound_callback"]
                 + b["excluded_bot_ivr"]
+                + b["excluded_diff_topic"]
             )
             b["excluded_rate"] = round(b["excluded_total"] / denom * 100, 2) if denom > 0 else 0.0
             b["missed_rate"] = round(b["missed_or_drop"] / denom * 100, 2) if denom > 0 else 0.0
             b["real_rate"] = round(b["real_recontact"] / denom * 100, 2) if denom > 0 else 0.0
+            b["claim_escalation_rate"] = round(b["claim_escalation"] / denom * 100, 2) if denom > 0 else 0.0
             b["simple_callback_rate"] = round(b["simple_callback"] / denom * 100, 2) if denom > 0 else 0.0
             b["chat_reopen_rate"] = round(b["chat_reopen"] / denom * 100, 2) if denom > 0 else 0.0
+            b["same_topic_followup_rate"] = round(b["same_topic_followup"] / denom * 100, 2) if denom > 0 else 0.0
             b["other_answered_rate"] = round(b["other_answered"] / denom * 100, 2) if denom > 0 else 0.0
             b["adj_total_rate"] = round(b["adj_total_recontact"] / denom * 100, 2) if denom > 0 else 0.0
             b["partner_recontact_rate"] = round(b["partner_recontact"] / b["partner_total"] * 100, 2) if b["partner_total"] > 0 else 0.0
@@ -629,9 +669,9 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         by_week_sorted = {k: finalize_bucket(by_week[k]) for k in sorted(by_week.keys())}
         by_channel_out = {k: finalize_bucket(by_channel[k]) for k in ["전화", "채팅", "네이버톡톡"] if k in by_channel}
 
-        # 우선 케이스(단순확인 약속 + 동일창 재오픈 + 순수 기타 실질) 전부 포함 + 기타 카테고리 최근 300건
+        # 우선 케이스(클레임심화 + 단순확인 약속 + 동일창 재오픈 + 동일주제 추가문의) 전부 포함 + 기타 카테고리 최근 350건
         cases_list.sort(key=lambda x: x["dt"], reverse=True)
-        priority_cats = ("simple_callback", "chat_reopen", "other_answered")
+        priority_cats = ("claim_escalation", "simple_callback", "chat_reopen", "same_topic_followup", "other_answered")
         priority_cases = [c for c in cases_list if c["category"] in priority_cats]
         other_cases = [c for c in cases_list if c["category"] not in priority_cats][:350]
         merged_cases = sorted(priority_cases + other_cases, key=lambda x: x["dt"], reverse=True)
@@ -695,12 +735,14 @@ if __name__ == "__main__":
         print(f"     ├─ IVR·ALF(AI) 이관/동시진행:     {s['excluded_bot_ivr']:,}건")
         print(f"     ├─ 사진·송장·정보요청 회신:       {s['excluded_info_photo']:,}건")
         print(f"     ├─ 회수·수거·시일소요 안내:       {s['excluded_wait_process']:,}건")
-        print(f"     └─ 전화주문·입금확인 정상흐름:    {s['excluded_order_payment']:,}건")
+        print(f"     ├─ 전화주문·입금확인 정상흐름:    {s['excluded_order_payment']:,}건")
+        print(f"     └─ 별개 주제 신규문의(참고제외):  {s['excluded_diff_topic']:,}건")
         print(f"  ★ 부재/미응대/끊김/시간외 재인입 (30분 연타 병합): {s['missed_or_drop']:,}건 ({s['missed_rate']}%) [연타 제거: {s['missed_burst_deduped']:,}건]")
         print(f"  ★ 응대 완료 후 실질 재인입: {s['real_recontact']:,}건 ({s['real_rate']}%)")
-        print(f"     ├─ 단순 확인 후 재안내 약속: {s['simple_callback']:,}건 ({s['simple_callback_rate']}%) [당사 미발신: {s['simple_callback_no_ob']:,}건]")
-        print(f"     ├─ 동일 채팅방 재오픈(Reopen): {s['chat_reopen']:,}건 ({s['chat_reopen_rate']}%)")
-        print(f"     └─ 순수 기타 응대 후 재인입:   {s['other_answered']:,}건 ({s['other_answered_rate']}%)")
+        print(f"     ├─ 🚨 클레임·이슈 심화:         {s['claim_escalation']:,}건 ({s['claim_escalation_rate']}%)")
+        print(f"     ├─ ★ 단순 확인 후 재안내 약속:  {s['simple_callback']:,}건 ({s['simple_callback_rate']}%) [당사 미발신: {s['simple_callback_no_ob']:,}건]")
+        print(f"     ├─ 💬 동일 채팅방 재오픈:       {s['chat_reopen']:,}건 ({s['chat_reopen_rate']}%)")
+        print(f"     └─ 🔁 동일 주제 추가·재문의:    {s['same_topic_followup']:,}건 ({s['same_topic_followup_rate']}%)")
         print(f"  ★ 조정 전체 재인입 (부재+실질): {s['adj_total_recontact']:,}건 ({s['adj_total_rate']}%)")
         print("  [채널별 실질 재인입율]:", {k: f"{v['real_recontact']}/{v['customer_identifiable']} ({v['real_rate']}%)" for k, v in w["by_channel"].items()})
         print("  [채널 전환 TOP 6 (실질)]:", [(x["pair"], x["count"]) for x in w["transitions_real"][:6]])

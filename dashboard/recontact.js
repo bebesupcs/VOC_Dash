@@ -10,6 +10,10 @@
   let rcTransChart = null;
 
   const CAT_META = {
+    claim_escalation: {
+      label: "🚨 클레임·이슈 심화",
+      badge: "bg-red-100 text-red-800 border border-red-300 font-bold",
+    },
     simple_callback: {
       label: "★ 단순확인 약속",
       badge: "bg-rose-100 text-rose-800 border border-rose-200 font-semibold",
@@ -17,6 +21,10 @@
     chat_reopen: {
       label: "💬 동일창 재오픈",
       badge: "bg-purple-100 text-purple-800 border border-purple-200 font-semibold",
+    },
+    same_topic_followup: {
+      label: "🔁 동일주제 추가·재문의",
+      badge: "bg-amber-100 text-amber-800 border border-amber-200",
     },
     other_answered: {
       label: "기타 응대후 재인입",
@@ -45,6 +53,10 @@
     excluded_bot_ivr: {
       label: "🤖 [제외] IVR·AI이관/동시",
       badge: "bg-violet-50 text-violet-700 border border-violet-200",
+    },
+    excluded_diff_topic: {
+      label: "[제외] 별개 주제 신규문의",
+      badge: "bg-zinc-100 text-zinc-600 border border-zinc-200",
     },
   };
 
@@ -85,11 +97,14 @@
       excluded_info_photo: 0,
       excluded_outbound_callback: 0,
       excluded_bot_ivr: 0,
+      excluded_diff_topic: 0,
       missed_or_drop: 0,
       missed_burst_deduped: 0,
+      claim_escalation: 0,
       simple_callback: 0,
       simple_callback_no_ob: 0,
       chat_reopen: 0,
+      same_topic_followup: 0,
       other_answered: 0,
       real_recontact: 0,
       adj_total_recontact: 0,
@@ -100,7 +115,7 @@
   function finalizeBucket(acc) {
     const denom = acc.customer_identifiable || acc.customer_total || 0;
     acc.coverage_pct = acc.customer_total ? +(acc.customer_identifiable / acc.customer_total * 100).toFixed(1) : 0;
-    acc.excluded_total = (acc.excluded_wait_process || 0) + (acc.excluded_order_payment || 0) + (acc.excluded_info_photo || 0) + (acc.excluded_outbound_callback || 0) + (acc.excluded_bot_ivr || 0);
+    acc.excluded_total = (acc.excluded_wait_process || 0) + (acc.excluded_order_payment || 0) + (acc.excluded_info_photo || 0) + (acc.excluded_outbound_callback || 0) + (acc.excluded_bot_ivr || 0) + (acc.excluded_diff_topic || 0);
     acc.excluded_rate = denom ? +(acc.excluded_total / denom * 100).toFixed(2) : 0;
     acc.missed_rate = denom ? +(acc.missed_or_drop / denom * 100).toFixed(2) : 0;
     acc.real_rate = denom ? +(acc.real_recontact / denom * 100).toFixed(2) : 0;
@@ -345,7 +360,11 @@
               <span class="text-2xl font-black text-teal-800">${s.real_rate}%</span>
               <span class="text-xs font-semibold text-zinc-500">${fmtNum(s.real_recontact)}건</span>
             </div>
-            <div class="mt-1.5 text-[11px] text-zinc-500">동일창 재오픈 <strong class="text-purple-700">${fmtNum(s.chat_reopen)}건</strong> 포함</div>
+            <div class="mt-1.5 text-[11px] text-zinc-500">
+              <button type="button" data-rc-cat="claim_escalation" class="rc-kpi-card underline decoration-dotted font-bold text-red-700 hover:text-red-900">🚨 클레임심화 ${fmtNum(s.claim_escalation)}건</button>
+              <span class="mx-1 text-zinc-300">·</span>
+              <span>재오픈 <strong class="text-purple-700">${fmtNum(s.chat_reopen)}건</strong></span>
+            </div>
           </div>
 
           <!-- 2. 단순 확인 후 재안내 약속 (하이라이트) -->
@@ -494,16 +513,18 @@
               <select id="rcCatSel" class="rounded-lg border border-black/10 bg-white px-2.5 py-1.5 text-xs text-zinc-700">
                 <option value="all" ${rcCatFilter === "all" ? "selected" : ""}>전체 분류</option>
                 <option value="adj_all" ${rcCatFilter === "adj_all" ? "selected" : ""}>조정 전체 (부재+실질)</option>
-                <option value="real_all" ${rcCatFilter === "real_all" ? "selected" : ""}>실질 재인입 전체 (단순확인+재오픈+기타)</option>
+                <option value="real_all" ${rcCatFilter === "real_all" ? "selected" : ""}>실질 재인입 전체 (심화+약속+재오픈+동일주제)</option>
+                <option value="claim_escalation" ${rcCatFilter === "claim_escalation" ? "selected" : ""}>🚨 클레임·이슈 심화만</option>
                 <option value="simple_callback" ${rcCatFilter === "simple_callback" ? "selected" : ""}>★ 단순확인 약속만</option>
                 <option value="chat_reopen" ${rcCatFilter === "chat_reopen" ? "selected" : ""}>💬 동일창 재오픈만</option>
-                <option value="other_answered" ${rcCatFilter === "other_answered" ? "selected" : ""}>기타 응대후 재인입</option>
+                <option value="same_topic_followup" ${rcCatFilter === "same_topic_followup" ? "selected" : ""}>🔁 동일주제 추가·재문의</option>
                 <option value="missed_or_drop" ${rcCatFilter === "missed_or_drop" ? "selected" : ""}>부재/미응대/시간외</option>
                 <option value="excluded_outbound_callback" ${rcCatFilter === "excluded_outbound_callback" ? "selected" : ""}>[제외] 당사발신 부재회신</option>
                 <option value="excluded_bot_ivr" ${rcCatFilter === "excluded_bot_ivr" ? "selected" : ""}>🤖 [제외] IVR·AI이관/동시진행</option>
                 <option value="excluded_wait_process" ${rcCatFilter === "excluded_wait_process" ? "selected" : ""}>[제외] 회수·시일소요</option>
                 <option value="excluded_info_photo" ${rcCatFilter === "excluded_info_photo" ? "selected" : ""}>[제외] 사진·정보요청/전환</option>
                 <option value="excluded_order_payment" ${rcCatFilter === "excluded_order_payment" ? "selected" : ""}>[제외] 전화주문·입금</option>
+                <option value="excluded_diff_topic" ${rcCatFilter === "excluded_diff_topic" ? "selected" : ""}>[제외] 별개 주제 신규문의</option>
               </select>
               <select id="rcChSel" class="rounded-lg border border-black/10 bg-white px-2.5 py-1.5 text-xs text-zinc-700">
                 <option value="all" ${rcChannelFilter === "all" ? "selected" : ""}>전체 채널</option>
@@ -694,10 +715,11 @@
     const q = (rcSearchQuery || "").trim().toLowerCase();
     const list = (winData.cases || []).filter((c) => {
       if (ctx && typeof ctx.matchCase === "function" && !ctx.matchCase(c)) return false;
+      const realCats = ["claim_escalation", "simple_callback", "chat_reopen", "same_topic_followup", "other_answered"];
       if (rcCatFilter === "real_all") {
-        if (c.category !== "simple_callback" && c.category !== "other_answered" && c.category !== "chat_reopen") return false;
+        if (!realCats.includes(c.category)) return false;
       } else if (rcCatFilter === "adj_all") {
-        if (c.category !== "simple_callback" && c.category !== "other_answered" && c.category !== "chat_reopen" && c.category !== "missed_or_drop") return false;
+        if (!realCats.includes(c.category) && c.category !== "missed_or_drop") return false;
       } else if (rcCatFilter !== "all" && c.category !== rcCatFilter) {
         return false;
       }
@@ -737,6 +759,13 @@
             ? `<span class="inline-block rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700">${prevAg}</span>`
             : `<div class="text-[10px] leading-snug"><span class="text-zinc-500">직전</span> <strong class="text-zinc-800">${prevAg}</strong></div><div class="text-[10px] leading-snug mt-0.5"><span class="text-teal-600">재인입</span> <strong class="text-teal-800">${currAg}</strong></div>`;
         const displayCust = isAdmin ? (c.customer_full || c.customer || "-") : (c.customer || "-");
+        const isChatId = (id) => /^[a-f0-9]{16,}$/i.test(String(id || "").trim());
+        const prevLinkHtml = isChatId(c.prev_id)
+          ? `<a href="https://channel.works/bebesup/user-chats/${encodeURIComponent(c.prev_id)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 rounded bg-zinc-100 hover:bg-zinc-200 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700 transition" title="채널톡 직전 상담 원문 열기">🔗 원문</a>`
+          : "";
+        const currLinkHtml = isChatId(c.curr_id)
+          ? `<a href="https://channel.works/bebesup/user-chats/${encodeURIComponent(c.curr_id)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 rounded bg-teal-50 hover:bg-teal-100 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 border border-teal-200/70 transition" title="채널톡 재인입 상담 원문 열기">🔗 원문</a>`
+          : "";
         return `
           <tr class="border-b border-black/5 hover:bg-zinc-50/80 align-top">
             <td class="py-3 px-2 text-[11px] text-zinc-600 whitespace-nowrap font-mono">
@@ -754,12 +783,18 @@
             <td class="py-3 px-2 text-[11px] text-zinc-600 min-w-[260px] max-w-md break-words">
               <div class="flex items-center justify-between gap-2 mb-1">
                 <span class="font-semibold text-zinc-800">[${esc(c.prev_tags || "-")}]</span>
-                <span class="text-[10px] text-zinc-400 font-mono shrink-0">${esc(c.prev_dt || "")}</span>
+                <span class="flex items-center gap-1.5 shrink-0">
+                  <span class="text-[10px] text-zinc-400 font-mono">${esc(c.prev_dt || "")}</span>
+                  ${prevLinkHtml}
+                </span>
               </div>
               <div class="text-zinc-600 space-y-0.5">${formatMemoLines(c.prev_action)}</div>
             </td>
             <td class="py-3 px-2 text-[11px] text-zinc-600 min-w-[260px] max-w-md break-words">
-              <div class="font-semibold text-teal-800 mb-1">[${esc(c.curr_tags || "-")}]</div>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="font-semibold text-teal-800">[${esc(c.curr_tags || "-")}]</span>
+                <span class="shrink-0">${currLinkHtml}</span>
+              </div>
               <div class="text-zinc-700 space-y-0.5">${formatMemoLines(c.curr_issue)}</div>
             </td>
           </tr>`;
