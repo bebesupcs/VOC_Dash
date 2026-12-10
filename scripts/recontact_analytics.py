@@ -490,10 +490,14 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         by_month = defaultdict(empty_bucket)
         by_week = defaultdict(empty_bucket)
         by_channel = defaultdict(empty_bucket)
+        by_month_channel = defaultdict(lambda: defaultdict(empty_bucket))
+        by_week_channel = defaultdict(lambda: defaultdict(empty_bucket))
 
         transitions_real = Counter()
         top_tags_real = Counter()
         partner_names = Counter()
+        partners_by_month = defaultdict(Counter)
+        partners_by_week = defaultdict(Counter)
         exclude_reasons = Counter()
         cases_list = []
 
@@ -502,9 +506,10 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             m = ev["month"]
             w = ev["week"]
             ch = ev["channel"]
-            targets = [overall, by_month[m], by_channel[ch]]
+            targets = [overall, by_month[m], by_channel[ch], by_month_channel[m][ch]]
             if w:
                 targets.append(by_week[w])
+                targets.append(by_week_channel[w][ch])
             for b in targets:
                 b["total_inbound"] += 1
                 if ev["is_partner"]:
@@ -530,14 +535,19 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                 m = curr["month"]
                 w = curr["week"]
                 ch = curr["channel"]
-                targets = [overall, by_month[m], by_channel[ch]]
+                targets = [overall, by_month[m], by_channel[ch], by_month_channel[m][ch]]
                 if w:
                     targets.append(by_week[w])
+                    targets.append(by_week_channel[w][ch])
 
                 if curr["is_partner"] or prev["is_partner"]:
                     for b in targets:
                         b["partner_recontact"] += 1
-                    partner_names[curr["name"] or curr["from_number"] or "기타제휴사"] += 1
+                    p_name = curr["name"] or curr["from_number"] or "기타제휴사"
+                    partner_names[p_name] += 1
+                    partners_by_month[m][p_name] += 1
+                    if w:
+                        partners_by_week[w][p_name] += 1
                     continue
 
                 ob_between = [ob for ob in cust_outbounds if prev["dt"] < ob["dt"] < curr["dt"]]
@@ -635,6 +645,22 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         by_month_sorted = {k: finalize_bucket(by_month[k]) for k in sorted(by_month.keys())}
         by_week_sorted = {k: finalize_bucket(by_week[k]) for k in sorted(by_week.keys())}
         by_channel_out = {k: finalize_bucket(by_channel[k]) for k in ["전화", "채팅", "네이버톡톡"] if k in by_channel}
+        by_month_channel_out = {
+            m: {ch: finalize_bucket(by_month_channel[m][ch]) for ch in ["전화", "채팅", "네이버톡톡"] if ch in by_month_channel[m]}
+            for m in sorted(by_month_channel.keys())
+        }
+        by_week_channel_out = {
+            w: {ch: finalize_bucket(by_week_channel[w][ch]) for ch in ["전화", "채팅", "네이버톡톡"] if ch in by_week_channel[w]}
+            for w in sorted(by_week_channel.keys())
+        }
+        partners_by_month_out = {
+            m: [{"name": k, "count": v} for k, v in partners_by_month[m].most_common(12)]
+            for m in sorted(partners_by_month.keys())
+        }
+        partners_by_week_out = {
+            w: [{"name": k, "count": v} for k, v in partners_by_week[w].most_common(12)]
+            for w in sorted(partners_by_week.keys())
+        }
 
         # 실질 재인입(클레임+단순) + AI이관 전부 포함 + 부재/제외 최근 400건
         cases_list.sort(key=lambda x: x["dt"], reverse=True)
@@ -648,9 +674,13 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             "by_month": by_month_sorted,
             "by_week": by_week_sorted,
             "by_channel": by_channel_out,
+            "by_month_channel": by_month_channel_out,
+            "by_week_channel": by_week_channel_out,
             "transitions_real": [{"pair": k, "count": v} for k, v in transitions_real.most_common(10)],
             "top_tags_real": [{"tag": k, "count": v} for k, v in top_tags_real.most_common(12)],
             "top_partners": [{"name": k, "count": v} for k, v in partner_names.most_common(12)],
+            "partners_by_month": partners_by_month_out,
+            "partners_by_week": partners_by_week_out,
             "exclude_reasons": [{"reason": k, "count": v} for k, v in exclude_reasons.most_common(10)],
             "cases": merged_cases,
         }

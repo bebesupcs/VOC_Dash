@@ -133,6 +133,7 @@
       return {
         mode,
         periodKey: pKey,
+        wkShort,
         periodLabel: `${pLabel} (${period.week_of_month || wkShort})`,
         bucket,
         matchCase: (c) => is2026 && c.week === wkShort,
@@ -145,6 +146,7 @@
       return {
         mode,
         periodKey: pKey,
+        wkShort: "",
         periodLabel: pLabel,
         bucket,
         matchCase: (c) => c.month === pKey,
@@ -161,6 +163,8 @@
       return {
         mode,
         periodKey: pKey,
+        wkShort: "",
+        qMonths,
         periodLabel: pLabel,
         bucket,
         matchCase: (c) => is2026 && qMonths.includes(c.month),
@@ -172,11 +176,84 @@
     return {
       mode: "yearly",
       periodKey: pKey,
+      wkShort: "",
       periodLabel: pLabel,
       bucket: is2026 ? winData.summary : finalizeBucket(makeEmptyBucket()),
       matchCase: () => is2026,
       isOutOfRange: !is2026,
     };
+  }
+
+  function getPeriodChannelMap(winData, ctx) {
+    const chOrder = ["전화", "채팅", "네이버톡톡"];
+    if (ctx.isOutOfRange) return {};
+    if (ctx.mode === "weekly") {
+      return (winData.by_week_channel && winData.by_week_channel[ctx.wkShort]) || {};
+    }
+    if (ctx.mode === "monthly") {
+      return (winData.by_month_channel && winData.by_month_channel[ctx.periodKey]) || {};
+    }
+    if (ctx.mode === "quarterly") {
+      const out = {};
+      chOrder.forEach((ch) => {
+        const list = (ctx.qMonths || []).map((m) => winData.by_month_channel && winData.by_month_channel[m] && winData.by_month_channel[m][ch]);
+        out[ch] = sumBuckets(list);
+      });
+      return out;
+    }
+    return winData.by_channel || {};
+  }
+
+  function getPeriodPartners(winData, ctx) {
+    if (ctx.isOutOfRange) return [];
+    if (ctx.mode === "weekly") {
+      return (winData.partners_by_week && winData.partners_by_week[ctx.wkShort]) || [];
+    }
+    if (ctx.mode === "monthly") {
+      return (winData.partners_by_month && winData.partners_by_month[ctx.periodKey]) || [];
+    }
+    if (ctx.mode === "quarterly") {
+      const acc = {};
+      (ctx.qMonths || []).forEach((m) => {
+        ((winData.partners_by_month && winData.partners_by_month[m]) || []).forEach((p) => {
+          acc[p.name] = (acc[p.name] || 0) + Number(p.count || 0);
+        });
+      });
+      return Object.entries(acc)
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 12);
+    }
+    return winData.top_partners || [];
+  }
+
+  function getPeriodRealAgg(winData, ctx) {
+    if (ctx.isOutOfRange) return { transitions: [], topTags: [] };
+    if (ctx.mode === "yearly") {
+      return {
+        transitions: winData.transitions_real || [],
+        topTags: winData.top_tags_real || [],
+      };
+    }
+    const transMap = {};
+    const tagMap = {};
+    (winData.cases || []).forEach((c) => {
+      if (c.category !== "real_claim" && c.category !== "real_simple") return;
+      if (!ctx.matchCase(c)) return;
+      const pair = `${c.prev_channel} → ${c.curr_channel}`;
+      transMap[pair] = (transMap[pair] || 0) + 1;
+      const tLabel = (c.category === "real_claim" && c.curr_tags && !c.curr_tags.startsWith("단순/") ? c.curr_tags : c.prev_tags) || c.curr_tags || "미분류";
+      tagMap[tLabel] = (tagMap[tLabel] || 0) + 1;
+    });
+    const transitions = Object.entries(transMap)
+      .map(([pair, count]) => ({ pair, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
+    const topTags = Object.entries(tagMap)
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 12);
+    return { transitions, topTags };
   }
 
   function renderRecontact() {
@@ -210,12 +287,12 @@
     const pctBot = +((s.bot_ivr_handoff || 0) / pTotal * 100).toFixed(1);
     const pctExcl = Math.max(0, +(100 - pctReal - pctMissed - pctBot).toFixed(1));
 
-    // 채널별 비교 카드
+    // 채널별 비교 카드 (좌측 사이드바 기간 100% 연동)
     const chOrder = ["전화", "채팅", "네이버톡톡"];
+    const periodChMap = getPeriodChannelMap(winData, ctx);
     const chCardsHtml = chOrder
       .map((ch) => {
-        const b = winData.by_channel && winData.by_channel[ch];
-        if (!b) return "";
+        const b = periodChMap[ch] || finalizeBucket(makeEmptyBucket());
         const icon = ch === "전화" ? "📞" : ch === "채팅" ? "💬" : "🟢";
         const isChActive = rcChannelFilter === ch;
         return `
@@ -249,11 +326,12 @@
         .map((ag) => `<option value="${esc(ag)}" ${rcAgentFilter === ag ? "selected" : ""}>👤 ${esc(ag)}</option>`),
     ].join("");
 
-    // 태그 TOP 10
-    const topTagsHtml = (winData.top_tags_real || [])
+    // 기간 연동 태그 TOP 10 & 채널 이동 경로
+    const periodAgg = getPeriodRealAgg(winData, ctx);
+    const topTagsHtml = periodAgg.topTags
       .slice(0, 10)
       .map((item, idx) => {
-        const maxCnt = (winData.top_tags_real[0] && winData.top_tags_real[0].count) || 1;
+        const maxCnt = (periodAgg.topTags[0] && periodAgg.topTags[0].count) || 1;
         const pct = Math.round((item.count / maxCnt) * 100);
         return `
           <div class="space-y-1">
@@ -268,8 +346,9 @@
       })
       .join("");
 
-    // 제휴사별 재인입 현황 (별도 표시)
-    const topPartnersHtml = (winData.top_partners || [])
+    // 기간 연동 제휴사별 재인입 현황 (별도 표시)
+    const periodPartners = getPeriodPartners(winData, ctx);
+    const topPartnersHtml = periodPartners
       .slice(0, 10)
       .map(
         (p, idx) => `
@@ -280,6 +359,13 @@
           </tr>`
       )
       .join("");
+
+    const trendTitle =
+      ctx.mode === "weekly"
+        ? `주차별 재인입율 추이 (${rcWindowKey === "7d" ? "7일" : "3일"} · 선택 주차 강조)`
+        : ctx.mode === "quarterly"
+        ? `분기별 재인입율 추이 (${rcWindowKey === "7d" ? "7일" : "3일"} · 선택 분기 강조)`
+        : `월별 재인입율 추이 (${rcWindowKey === "7d" ? "7일" : "3일"}${ctx.mode === "monthly" ? " · 선택 월 강조" : ""})`;
 
     // 정상 제외 세부 사유 요약 텍스트
     const exReasonsText = (winData.exclude_reasons || [])
@@ -425,18 +511,18 @@
 
         <!-- 채널별 실질 재인입율 요약 -->
         <div class="rounded-2xl bg-white p-4 border border-black/5 shadow-sm">
-          <div class="text-xs font-bold text-zinc-700 mb-3">채널별 재인입 비중 (2026년 전체 누적 · 클릭 시 채널 필터 적용)</div>
+          <div class="text-xs font-bold text-zinc-700 mb-3">채널별 재인입 비중 (${esc(ctx.periodLabel)} · 클릭 시 채널 필터 적용)</div>
           <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
             ${chCardsHtml}
           </div>
         </div>
 
-        <!-- 차트 2단: 월별 추이 + 교차 채널 전환 -->
+        <!-- 차트 2단: 기간별 추이 + 교차 채널 전환 -->
         <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
           <div class="xl:col-span-7 rounded-2xl bg-white p-5 border border-black/5 shadow-sm">
             <div class="mb-3">
-              <h3 class="text-sm font-bold text-zinc-900">월별 재인입율 추이 (${rcWindowKey === "7d" ? "7일" : "3일"} 기준)</h3>
-              <p class="text-[11px] text-zinc-400">실질 재인입(클레임+단순) · AI·IVR 이관 · 부재/시간외 추이</p>
+              <h3 class="text-sm font-bold text-zinc-900">${esc(trendTitle)}</h3>
+              <p class="text-[11px] text-zinc-400">실질 재인입(클레임+단순) · AI·IVR 이관 · 부재/시간외 추이 (좌측 기간 모드 자동 연동)</p>
             </div>
             <div class="h-64 relative">
               <canvas id="rcTrendCanvas"></canvas>
@@ -445,7 +531,7 @@
 
           <div class="xl:col-span-5 rounded-2xl bg-white p-5 border border-black/5 shadow-sm">
             <div class="mb-3">
-              <h3 class="text-sm font-bold text-zinc-900">채널 이동 경로 TOP (실질 재인입 기준)</h3>
+              <h3 class="text-sm font-bold text-zinc-900">채널 이동 경로 TOP (${esc(ctx.periodLabel)})</h3>
               <p class="text-[11px] text-zinc-400">직전 채널 → 재인입 채널 (빨간 막대: 교차 채널 이동)</p>
             </div>
             <div class="h-64 relative">
@@ -457,15 +543,15 @@
         <!-- 원인 유형 TOP 10 + 제휴사별 재인입 현황 -->
         <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
           <div class="xl:col-span-7 rounded-2xl bg-white p-5 border border-black/5 shadow-sm">
-            <h3 class="text-sm font-bold text-zinc-900 mb-3">실질 재인입 주요 상담 유형(태그) TOP 10 (2026년 누적)</h3>
+            <h3 class="text-sm font-bold text-zinc-900 mb-3">실질 재인입 주요 상담 유형(태그) TOP 10 (${esc(ctx.periodLabel)})</h3>
             <div class="space-y-2.5">
-              ${topTagsHtml || '<p class="text-xs text-zinc-400">데이터 없음</p>'}
+              ${topTagsHtml || '<p class="text-xs text-zinc-400">선택 기간 내 실질 재인입 데이터 없음</p>'}
             </div>
           </div>
 
           <div class="xl:col-span-5 rounded-2xl bg-white p-5 border border-black/5 shadow-sm">
             <div class="flex items-center justify-between mb-3">
-              <h3 class="text-sm font-bold text-zinc-900">🏢 제휴사·택배·업체 재인입 현황</h3>
+              <h3 class="text-sm font-bold text-zinc-900">🏢 제휴사·택배·업체 재인입 (${esc(ctx.periodLabel)})</h3>
               <span class="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full">KPI 제외 · 별도표시</span>
             </div>
             <div class="overflow-x-auto">
@@ -568,25 +654,62 @@
       });
     });
 
-    renderCharts(winData);
+    renderCharts(winData, ctx, periodAgg);
     renderCasesTable(winData, ctx);
   }
 
-  function renderCharts(winData) {
+  function renderCharts(winData, ctx, periodAgg) {
     if (typeof Chart === "undefined") return;
 
     const trendCanvas = document.getElementById("rcTrendCanvas");
     if (trendCanvas) {
       if (rcTrendChart) rcTrendChart.destroy();
-      const months = Object.keys(winData.by_month || {}).sort();
-      const realRates = months.map((m) => winData.by_month[m].real_rate || 0);
-      const botRates = months.map((m) => winData.by_month[m].bot_ivr_rate || 0);
-      const missedRates = months.map((m) => winData.by_month[m].missed_rate || 0);
+
+      let labels = [];
+      let buckets = [];
+      let activeIdx = -1;
+
+      if (ctx.mode === "weekly") {
+        const allWeeks = Object.keys(winData.by_week || {}).sort((a, b) => {
+          const na = parseInt(a.replace(/\D/g, ""), 10) || 0;
+          const nb = parseInt(b.replace(/\D/g, ""), 10) || 0;
+          return na - nb;
+        });
+        const selIdx = allWeeks.indexOf(ctx.wkShort);
+        let sliceWeeks = allWeeks.slice(-12);
+        if (selIdx !== -1 && selIdx < allWeeks.length - 12) {
+          const start = Math.max(0, selIdx - 5);
+          sliceWeeks = allWeeks.slice(start, start + 12);
+        }
+        labels = sliceWeeks;
+        buckets = sliceWeeks.map((w) => winData.by_week[w]);
+        activeIdx = sliceWeeks.indexOf(ctx.wkShort);
+      } else if (ctx.mode === "quarterly") {
+        const qList = ["2026-Q1", "2026-Q2", "2026-Q3", "2026-Q4"];
+        labels = qList;
+        buckets = qList.map((qk) => sumBuckets(getQuarterMonths(qk).map((m) => winData.by_month && winData.by_month[m])));
+        activeIdx = qList.indexOf(ctx.periodKey);
+      } else {
+        const months = Object.keys(winData.by_month || {}).sort();
+        labels = months;
+        buckets = months.map((m) => winData.by_month[m]);
+        activeIdx = ctx.mode === "monthly" ? months.indexOf(ctx.periodKey) : -1;
+      }
+
+      const realRates = buckets.map((b) => (b && b.real_rate) || 0);
+      const botRates = buckets.map((b) => (b && b.bot_ivr_rate) || 0);
+      const missedRates = buckets.map((b) => (b && b.missed_rate) || 0);
+      const barColors = labels.map((_, i) =>
+        i === activeIdx ? "rgba(15, 118, 110, 0.35)" : "rgba(148, 163, 184, 0.30)"
+      );
+      const barBorders = labels.map((_, i) =>
+        i === activeIdx ? "rgba(15, 118, 110, 0.9)" : "rgba(100, 116, 139, 0.45)"
+      );
 
       rcTrendChart = new Chart(trendCanvas.getContext("2d"), {
         type: "bar",
         data: {
-          labels: months,
+          labels,
           datasets: [
             {
               type: "line",
@@ -596,7 +719,7 @@
               backgroundColor: "#0f766e",
               borderWidth: 2.5,
               tension: 0.25,
-              pointRadius: 3.5,
+              pointRadius: labels.map((_, i) => (i === activeIdx ? 6 : 3.5)),
               order: 0,
             },
             {
@@ -608,16 +731,16 @@
               borderWidth: 2,
               borderDash: [4, 3],
               tension: 0.25,
-              pointRadius: 3,
+              pointRadius: labels.map((_, i) => (i === activeIdx ? 5 : 3)),
               order: 1,
             },
             {
               type: "bar",
               label: "부재·시간외 재인입율 (%)",
               data: missedRates,
-              backgroundColor: "rgba(148, 163, 184, 0.35)",
-              borderColor: "rgba(100, 116, 139, 0.5)",
-              borderWidth: 1,
+              backgroundColor: barColors,
+              borderColor: barBorders,
+              borderWidth: labels.map((_, i) => (i === activeIdx ? 2 : 1)),
               borderRadius: 4,
               order: 2,
             },
@@ -634,18 +757,17 @@
               callbacks: {
                 title: (items) => {
                   const idx = items && items[0] ? items[0].dataIndex : -1;
-                  const mKey = months[idx];
-                  const mb = mKey && winData.by_month ? winData.by_month[mKey] : null;
-                  return mb ? `${mKey} (일반 고객 ${fmtNum(mb.customer_identifiable)}건)` : (mKey || "");
+                  const lbl = labels[idx] || "";
+                  const mb = buckets[idx];
+                  return mb ? `${lbl} (일반 고객 ${fmtNum(mb.customer_identifiable)}건)` : lbl;
                 },
-                label: (ctx) => {
-                  const mKey = months[ctx.dataIndex];
-                  const mb = mKey && winData.by_month ? winData.by_month[mKey] : null;
-                  if (!mb) return `${ctx.dataset.label}: ${ctx.parsed.y}%`;
-                  if (ctx.datasetIndex === 0) {
+                label: (tCtx) => {
+                  const mb = buckets[tCtx.dataIndex];
+                  if (!mb) return `${tCtx.dataset.label}: ${tCtx.parsed.y}%`;
+                  if (tCtx.datasetIndex === 0) {
                     return ` 실질 재인입: ${fmtNum(mb.real_recontact)}건 (${mb.real_rate}%) [클레임 ${fmtNum(mb.real_claim)} / 단순 ${fmtNum(mb.real_simple)}]`;
                   }
-                  if (ctx.datasetIndex === 1) {
+                  if (tCtx.datasetIndex === 1) {
                     return ` AI·IVR 이관: ${fmtNum(mb.bot_ivr_handoff)}건 (${mb.bot_ivr_rate}%)`;
                   }
                   return ` 부재·시간외: ${fmtNum(mb.missed_or_drop)}건 (${mb.missed_rate}%)`;
@@ -668,7 +790,7 @@
     const transCanvas = document.getElementById("rcTransCanvas");
     if (transCanvas) {
       if (rcTransChart) rcTransChart.destroy();
-      const items = (winData.transitions_real || []).slice(0, 7);
+      const items = ((periodAgg && periodAgg.transitions) || []).slice(0, 7);
       rcTransChart = new Chart(transCanvas.getContext("2d"), {
         type: "bar",
         data: {
@@ -695,7 +817,7 @@
             datalabels: { display: false },
           },
           scales: {
-            x: { beginAtZero: true, ticks: { font: { size: 10 } }, grid: { color: "rgba(0,0,0,0.04)" } },
+            x: { beginAtZero: true, ticks: { stepSize: 1, font: { size: 10 } }, grid: { color: "rgba(0,0,0,0.04)" } },
             y: { ticks: { font: { size: 11, weight: "600" } }, grid: { display: false } },
           },
         },
