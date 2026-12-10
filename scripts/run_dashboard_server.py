@@ -92,12 +92,12 @@ def bg_sync_gdrive():
         except Exception:
             pass
 
-        # 2. 게시판 구글 시트 수기접수 & 통합 데이터 백그라운드 자동 갱신
+        # 2. 게시판 구글 시트 수기접수 & 채널톡 API(최근 3일) 통합 데이터 백그라운드 자동 갱신
         try:
             sys.path.append(str(Path(__file__).resolve().parent))
             import fast_unified_sync
             importlib.reload(fast_unified_sync)
-            fast_unified_sync.run_fast_patch(sync_api=False)
+            fast_unified_sync.run_fast_patch(sync_api=True, api_days=3)
         except Exception:
             pass
 

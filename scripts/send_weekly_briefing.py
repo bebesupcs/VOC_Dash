@@ -746,10 +746,10 @@ def generate_email_body_html(bdata):
     wom = w.get("week_of_month", "")
 
     # 최신 활성 Cloudflare 터널 주소 또는 기본 주소 동적 획득
-    dashboard_url = "http://192.168.0.35:8080"
+    dashboard_url = "http://192.168.0.12:8080"
     for pub_candidate in [
         PROJECT_ROOT / "dashboard" / "public_url.txt",
-        Path(r"\\192.168.0.35\docker\voc_dashboard\dashboard\public_url.txt")
+        Path(r"X:\_개발소스_백업\최신소스\dashboard\public_url.txt")
     ]:
         if pub_candidate.exists():
             try:
@@ -891,7 +891,7 @@ def generate_email_body_html(bdata):
       <div style="background-color: #f1f5f9; border-radius: 8px; padding: 12px 16px; font-size: 11px; color: #334155; line-height: 1.7; text-align: left; margin-bottom: 12px; border: 1px solid #e2e8f0;">
         <div style="font-weight: 700; color: #0f766e; margin-bottom: 3px;">📌 대시보드 접속 안내 (영구 고정 도메인)</div>
         <div>⭐ <strong>공식 고정 주소:</strong> <a href="https://is.gd/bebesupvoc" target="_blank" style="color: #0f766e; font-weight: 700; text-decoration: underline;">https://is.gd/bebesupvoc</a></div>
-        <div>🏢 <strong>사내망 전용:</strong> <a href="http://192.168.0.24:8080" target="_blank" style="color: #0284c7; text-decoration: underline;">http://192.168.0.24:8080</a></div>
+        <div>🏢 <strong>사내망 전용:</strong> <a href="http://192.168.0.12:8080" target="_blank" style="color: #0284c7; text-decoration: underline;">http://192.168.0.12:8080</a></div>
       </div>
 
     </div>
