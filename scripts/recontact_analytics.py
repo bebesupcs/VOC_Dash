@@ -38,7 +38,7 @@ PARTNER_NUM_PREFIXES = ("+8215", "+8216", "+8218", "+8270", "+8280")
 WAIT_PROCESS_KW = [
     "수거", "회수", "도착시확인", "도착후확인", "품질", "검수", "연구소", "공장",
     "시일", "영업일", "소요", "반품접수", "교환접수", "재출고", "익일출고",
-    "문앞보관", "포장후", "택배사확인", "사고접수", "보상안내", "반품완료", "무료반품"
+    "문앞보관", "포장후", "재포장완료", "포장완료", "택배사확인", "사고접수", "보상안내", "반품완료", "무료반품"
 ]
 
 ORDER_PAYMENT_KW = [
@@ -59,7 +59,8 @@ WORKFLOW_FORM_CURR_KW = [
 
 OUTBOUND_CALLBACK_CURR_KW = [
     "부재중이와", "부재중보고", "부재중전화", "부재내역", "부재보고",
-    "전화왔길래", "전화와서", "전화주셔서", "연락왔", "연락와서", "연락주셔서",
+    "전화왔길래", "전화와서", "전화주셔서", "전화하신거", "못받아서", "못받아",
+    "연락왔", "연락와서", "연락주셔서",
     "문자보고", "알림톡보고"
 ]
 
@@ -160,7 +161,7 @@ def _classify_pair(prev, curr, diff_hours=0.0, has_recent_missed_outbound=False)
         "챗봇전환" in prev_tags_n
         or any(k in prev_n for k in BOT_IVR_PREV_KW)
         or "분리출고음성안내" in curr_n
-        or (prev_n == "상담종료" and diff_hours <= 0.5)
+        or (diff_hours <= 0.5 and ("유선재인입" in curr_n or prev_n == "상담종료"))
     ):
         return "excluded_bot_ivr"
 
@@ -286,6 +287,28 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             "is_answered": int(r[3] or 0),
         })
 
+    # 1-3. userchat OUTBOUND 레코드 로드 (음성사서함 등으로 CTI상 answered=1이어도 태그/메모가 '부재/문자'인 아웃바운드 포착)
+    cur.execute(f"""
+        SELECT u.id, u.managedAt, {uid_expr} as user_id, u.tags, u.description
+        FROM userchat u
+        WHERE u.managedAt >= ?
+          AND LOWER(COALESCE(u.direction, '')) = 'outbound'
+        ORDER BY u.managedAt
+    """, (min_date,))
+    raw_uc_outbounds = []
+    for r in cur.fetchall():
+        odt = _parse_dt(r[1])
+        if not odt:
+            continue
+        t_n = _norm(f"{r[3] or ''} {r[4] or ''}")
+        is_missed_or_msg = any(k in t_n for k in ("부재", "문자", "회신요청", "통화가능", "연락안됨", "안받"))
+        raw_uc_outbounds.append({
+            "uc_id": (r[0] or "").strip(),
+            "dt": odt,
+            "user_id": (r[2] or "").strip(),
+            "is_answered": 0 if is_missed_or_msg else 1,
+        })
+
     # 2. userchat (인바운드 + description 조인) 로드
     cur.execute(f"""
         SELECT
@@ -395,7 +418,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                 "is_partner": _is_partner(from_num, "", ""),
             })
 
-    # 3-2. 아웃바운드 콜을 cust_key로 인덱싱
+    # 3-2. 아웃바운드 콜 + userchat OUTBOUND를 cust_key로 인덱싱
     outbounds_by_cust = defaultdict(list)
     for ob in raw_outbounds:
         uid = uc_to_uid.get(ob["uc_id"], "") or phone_to_uid.get(ob["to_number"], "")
@@ -406,6 +429,10 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         else:
             continue
         outbounds_by_cust[ck].append(ob)
+    for ob in raw_uc_outbounds:
+        uid = ob["user_id"] or uc_to_uid.get(ob["uc_id"], "")
+        if uid:
+            outbounds_by_cust[f"uid:{uid}"].append(ob)
 
     # 4. 통합 고객키(cust_key) 생성 및 시간순 정렬
     by_cust = defaultdict(list)
