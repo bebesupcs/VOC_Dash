@@ -114,6 +114,45 @@ def start_gdrive_auto_sync(interval_seconds=1800):
     t = threading.Thread(target=_worker, daemon=True)
     t.start()
 
+
+def start_weekly_briefing_scheduler(to_email="cx@bebesup.co.kr", target_weekday=3, target_hour=17, target_minute=30):
+    """매주 지정 요일/시각(기본: 목요일 17:30 KST)에 직전 마감 주차 VOC 브리핑 메일 자동 발송"""
+    def _worker():
+        state_file = PROJECT_ROOT / "logs" / "last_briefing_sent.json"
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        while True:
+            try:
+                now = datetime.now()
+                today_key = now.strftime("%Y-%m-%d")
+                if now.weekday() == target_weekday and now.hour == target_hour and now.minute == target_minute:
+                    already_sent = False
+                    if state_file.exists():
+                        try:
+                            st = json.loads(state_file.read_text(encoding="utf-8"))
+                            if st.get("last_sent_date") == today_key:
+                                already_sent = True
+                        except Exception:
+                            pass
+                    if not already_sent:
+                        print(f"[SCHEDULER] 정기 주간 VOC 브리핑 자동 발송 시작 -> {to_email}")
+                        sys.path.append(str(Path(__file__).resolve().parent))
+                        import send_weekly_briefing
+                        importlib.reload(send_weekly_briefing)
+                        ok = send_weekly_briefing.send_weekly_briefing_email(to_email, week_key="auto", attach_pdf=True)
+                        if ok:
+                            state_file.write_text(json.dumps({
+                                "last_sent_date": today_key,
+                                "sent_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+                                "to": to_email
+                            }, ensure_ascii=False, indent=2), encoding="utf-8")
+                            print(f"[SCHEDULER] 정기 주간 VOC 브리핑 자동 발송 완료 -> {to_email}")
+            except Exception as e:
+                print(f"[SCHEDULER] 주간 브리핑 스케줄러 오류: {e}")
+            time.sleep(30)
+
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+
 class CustomHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=DIRECTORY, **kwargs)
@@ -373,6 +412,32 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
             return
         elif clean_path == "/api/sync_employees":
             self.handle_sync_employees()
+            return
+        elif clean_path == "/api/send_weekly_briefing":
+            content_length = int(self.headers.get("Content-Length", 0))
+            body_bytes = self.rfile.read(content_length) if content_length > 0 else b""
+            body_data = {}
+            if body_bytes:
+                try:
+                    body_data = json.loads(body_bytes.decode("utf-8"))
+                except Exception:
+                    pass
+            to_email = (body_data.get("to") or "cx@bebesup.co.kr").strip()
+            week_key = body_data.get("week") or "auto"
+            try:
+                sys.path.append(str(Path(__file__).resolve().parent))
+                import send_weekly_briefing
+                importlib.reload(send_weekly_briefing)
+                ok = send_weekly_briefing.send_weekly_briefing_email(to_email, week_key=week_key, attach_pdf=True)
+                self.send_response(200 if ok else 500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": ok, "to": to_email, "week": week_key}, ensure_ascii=False).encode("utf-8"))
+            except Exception as e:
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False).encode("utf-8"))
             return
         elif clean_path == "/api/restart_server":
             self.send_response(200)
@@ -990,6 +1055,7 @@ if __name__ == "__main__":
     os.chdir(DIRECTORY)
     start_cloudflare_tunnel()
     start_gdrive_auto_sync(interval_seconds=1800)
+    start_weekly_briefing_scheduler(to_email="cx@bebesup.co.kr", target_weekday=3, target_hour=17, target_minute=30)
     import time
     while True:
         try:

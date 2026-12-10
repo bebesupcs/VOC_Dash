@@ -70,11 +70,20 @@ def load_briefing_data(week_key=None):
         raise ValueError("No weeks found in data.json")
 
     target_idx = len(weeks) - 1
-    if week_key:
+    if week_key and str(week_key).lower() != "auto":
         for idx, w in enumerate(weeks):
             if w.get("key") == week_key:
                 target_idx = idx
                 break
+    else:
+        # 최신 마감 완료 주차 자동 선택 (week_end_date < 오늘 날짜인 가장 최근 주차)
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        completed_indices = [
+            idx for idx, w in enumerate(weeks)
+            if w.get("week_end_date") and str(w.get("week_end_date")) < today_str
+        ]
+        if completed_indices:
+            target_idx = completed_indices[-1]
 
     cur_w = weeks[target_idx]
     prev_w = weeks[target_idx - 1] if target_idx > 0 else None
@@ -680,7 +689,23 @@ def generate_dashboard_style_report_html(bdata):
 
 
 def generate_real_dashboard_pdf(week_key, output_pdf_path):
-    """실제 대시보드 리포트 화면(#reportView)을 브라우저로 직접 로드하여 Chart.js 차트가 완벽히 포함된 A4 PDF로 생성"""
+    """실제 대시보드 리포트 화면(#reportView)을 공식 PDF API 또는 브라우저로 고화질 A4 PDF 생성"""
+    # 1순위: 실행 중인 대시보드 서버의 공식 Playwright PDF API 직접 호출 (NAS Docker 100% 호환)
+    try:
+        import urllib.request
+        port = os.environ.get("PORT", "8080")
+        api_url = f"http://127.0.0.1:{port}/api/export_report_pdf?period={week_key}&mode=weekly"
+        req = urllib.request.Request(api_url)
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            if resp.status == 200:
+                pdf_bytes = resp.read()
+                if pdf_bytes and pdf_bytes[:4] == b"%PDF":
+                    with open(output_pdf_path, "wb") as f:
+                        f.write(pdf_bytes)
+                    return output_pdf_path
+    except Exception as api_err:
+        print(f"[BRIEFING] 로컬 PDF API 호출 스킵/폴백: {api_err}")
+
     browser_exe = find_browser_executable()
     if not browser_exe:
         raise RuntimeError("No headless browser (Edge/Chrome/Chromium) found on this machine.")
@@ -1001,8 +1026,8 @@ def send_weekly_briefing_email(to_email, week_key=None, attach_pdf=True):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="베베숲 CX 주간 브리핑 메일 및 PDF 발송기")
-    parser.add_argument("--to", default="hshwang@bebesup.co.kr", help="수신자 이메일 주소")
-    parser.add_argument("--week", default="2026-W42", help="분석 대상 주차 키 (예: 2026-W42)")
+    parser.add_argument("--to", default="cx@bebesup.co.kr", help="수신자 이메일 주소")
+    parser.add_argument("--week", default="auto", help="분석 대상 주차 키 (기본값: auto = 최근 마감 완료 주차)")
     parser.add_argument("--no-pdf", action="store_true", help="PDF 첨부 생략")
     args = parser.parse_args()
 
