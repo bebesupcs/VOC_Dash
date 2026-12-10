@@ -416,9 +416,11 @@ def sync_channeltalk_api_fast(days=7, log_func=print):
     log_func(f"▶ 채널톡 API 증분 동기화 점검 (최근 {days}일)...")
 
     try:
-        from sync_channeltalk_api import run_sync
+        import importlib
+        import sync_channeltalk_api
+        importlib.reload(sync_channeltalk_api)
         # export_dashboard=False (모든 수집 완료 후 마지막에 1회만 고속 추출)
-        summary = run_sync(days=days, export_dashboard=False)
+        summary = sync_channeltalk_api.run_sync(days=days, export_dashboard=False)
         elapsed = time.time() - t0
         log_func(f"  ✓ 채널톡 API 상담 동기화 완료 ({elapsed:.1f}초)")
         return True, summary

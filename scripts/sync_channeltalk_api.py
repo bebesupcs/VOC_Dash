@@ -79,11 +79,20 @@ def save_config(config):
         json.dump(config, f, ensure_ascii=False, indent=2)
 
 
+DOCKER_DB_CANDIDATES = [
+    "/data/db/channeltalk_voc.db",
+    "/volume1/data/11. VOC, CCM 자료 등/1. VOC 불만접수현황/db/channeltalk_voc.db",
+    "/volume1/DATA/11. VOC, CCM 자료 등/1. VOC 불만접수현황/db/channeltalk_voc.db",
+    DEFAULT_DB_PATH,
+]
+
+
 def resolve_db_path(configured_path, fallback_path):
     if configured_path and os.path.exists(configured_path):
         return Path(configured_path)
-    if os.path.exists(DEFAULT_DB_PATH):
-        return Path(DEFAULT_DB_PATH)
+    for cand in DOCKER_DB_CANDIDATES:
+        if os.path.exists(cand):
+            return Path(cand)
     if fallback_path and os.path.exists(fallback_path):
         print(f"[알림] 원본 네트워크 DB 대신 로컬 DB를 사용합니다: {fallback_path}")
         return Path(fallback_path)
