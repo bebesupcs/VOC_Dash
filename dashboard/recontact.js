@@ -630,6 +630,28 @@
           plugins: {
             legend: { position: "top", labels: { boxWidth: 10, font: { size: 11 } } },
             datalabels: { display: false },
+            tooltip: {
+              callbacks: {
+                title: (items) => {
+                  const idx = items && items[0] ? items[0].dataIndex : -1;
+                  const mKey = months[idx];
+                  const mb = mKey && winData.by_month ? winData.by_month[mKey] : null;
+                  return mb ? `${mKey} (일반 고객 ${fmtNum(mb.customer_identifiable)}건)` : (mKey || "");
+                },
+                label: (ctx) => {
+                  const mKey = months[ctx.dataIndex];
+                  const mb = mKey && winData.by_month ? winData.by_month[mKey] : null;
+                  if (!mb) return `${ctx.dataset.label}: ${ctx.parsed.y}%`;
+                  if (ctx.datasetIndex === 0) {
+                    return ` 실질 재인입: ${fmtNum(mb.real_recontact)}건 (${mb.real_rate}%) [클레임 ${fmtNum(mb.real_claim)} / 단순 ${fmtNum(mb.real_simple)}]`;
+                  }
+                  if (ctx.datasetIndex === 1) {
+                    return ` AI·IVR 이관: ${fmtNum(mb.bot_ivr_handoff)}건 (${mb.bot_ivr_rate}%)`;
+                  }
+                  return ` 부재·시간외: ${fmtNum(mb.missed_or_drop)}건 (${mb.missed_rate}%)`;
+                },
+              },
+            },
           },
           scales: {
             y: {
