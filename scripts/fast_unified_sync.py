@@ -13,7 +13,10 @@ fast_unified_sync.py
 import os
 import sys
 import time
+import shutil
 import sqlite3
+import tempfile
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -57,6 +60,27 @@ def log(msg, log_file=None):
                 f.write(line + "\n")
         except Exception:
             pass
+
+
+def is_excel_locked(path: Path) -> bool:
+    """엑셀 편집 중 잠금 파일(~$파일명) 존재 여부 확인"""
+    try:
+        lock_file = path.parent / f"~${path.name}"
+        return lock_file.exists()
+    except Exception:
+        return False
+
+
+@contextmanager
+def temp_excel_copy(src_path: Path):
+    """원본 엑셀을 직접 열지 않고 임시 폴더로 복사본을 떠서 읽은 뒤 즉시 삭제 (파일 잠금 충돌 원천 방지)"""
+    tmp_dir = Path(tempfile.mkdtemp(prefix="voc_excel_"))
+    tmp_file = tmp_dir / src_path.name
+    try:
+        shutil.copy2(src_path, tmp_file)
+        yield tmp_file
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def sync_shipments_fast(log_func=print):
@@ -115,12 +139,16 @@ def sync_shipments_fast(log_func=print):
     total_updated = 0
 
     for path in files:
+        if is_excel_locked(path):
+            log_func(f"  ⏳ 엑셀 편집 중 감지(잠금 파일 존재) → 충돌 방지를 위해 이번 주기 건너뜀: {path.name}")
+            continue
         m_time = imp_ship.mtime(path)
         if (path.name, m_time) in processed_set:
             continue  # 이미 처리된 파일은 메모리에서 0.0001초 만에 SKIP
 
-        log_func(f"  ▶ 신규/수정 파일 감지: {path.name}")
-        i, u, s = imp_ship.process_file(conn, path)
+        log_func(f"  ▶ 신규/수정 파일 감지: {path.name} (임시 복사본으로 안전 읽기)")
+        with temp_excel_copy(path) as tmp_path:
+            i, u, s = imp_ship.process_file(conn, tmp_path)
         conn.commit()
         changed_files += 1
         total_inserted += i
@@ -175,6 +203,9 @@ def sync_board_fast(log_func=print):
         any_file_changed = False
 
         for board_file in board_files:
+            if is_excel_locked(board_file):
+                log_func(f"  ⏳ 엑셀 편집 중 감지(잠금 파일 존재) → 이번 주기 건너뜀: {board_file.name}")
+                continue
             mod_time = mtime(board_file)
 
             # 이미 처리된 파일인지 mtime 확인
@@ -186,8 +217,9 @@ def sync_board_fast(log_func=print):
             if row and row[0] > 0:
                 continue
 
-            log_func(f"  ▶ 게시판 파일 수정 감지: {board_file.name} (파싱 중...)")
-            df, sheet = read_board(board_file)
+            log_func(f"  ▶ 게시판 파일 수정 감지: {board_file.name} (임시 복사본으로 안전 파싱 중...)")
+            with temp_excel_copy(board_file) as tmp_board:
+                df, sheet = read_board(tmp_board)
             if df is None:
                 log_func(f"  ❌ 게시판 시트를 읽을 수 없습니다: {board_file.name}")
                 continue
@@ -319,73 +351,77 @@ def sync_channeltalk_excel_fast(log_func=print):
         total_updated = 0
 
         for path in files:
+            if is_excel_locked(path):
+                log_func(f"  ⏳ 엑셀 편집 중 감지(잠금 파일 존재) → 이번 주기 건너뜀: {path.name}")
+                continue
             if is_file_processed(conn, path):
                 continue  # 이미 처리된 파일은 0.001초만에 SKIP
 
-            log_func(f"  ▶ 채널톡 신규/수정 파일 감지: {path.name}")
+            log_func(f"  ▶ 채널톡 신규/수정 파일 감지: {path.name} (임시 복사본으로 안전 읽기)")
             processed_any = False
 
-            # 1. UserChat
-            df, sheet = read_sheet(path, USERCHAT_SHEETS)
-            if df is not None:
-                i, u, s = process_userchat(conn, df, path, sheet)
-                total_inserted += i
-                total_updated += u
-                processed_any = True
-                log_func(f"    ✓ {sheet} → userchat: 신규 {i}건, 갱신 {u}건, 건너뜀 {s}건")
+            with temp_excel_copy(path) as tmp_path:
+                # 1. UserChat
+                df, sheet = read_sheet(tmp_path, USERCHAT_SHEETS)
+                if df is not None:
+                    i, u, s = process_userchat(conn, df, path, sheet)
+                    total_inserted += i
+                    total_updated += u
+                    processed_any = True
+                    log_func(f"    ✓ {sheet} → userchat: 신규 {i}건, 갱신 {u}건, 건너뜀 {s}건")
 
-            # 2. Meet data
-            df_new, sheet_new = read_sheet(path, MEET_SHEETS)
-            df_old, sheet_old = read_sheet(path, OLD_MEET_SHEETS)
-            meet_dfs = []
-            if df_new is not None and not df_new.dropna(how="all").empty:
-                meet_dfs.append((df_new, sheet_new))
-            if df_old is not None and not df_old.dropna(how="all").empty:
-                meet_dfs.append((df_old, sheet_old))
+                # 2. Meet data
+                df_new, sheet_new = read_sheet(tmp_path, MEET_SHEETS)
+                df_old, sheet_old = read_sheet(tmp_path, OLD_MEET_SHEETS)
+                meet_dfs = []
+                if df_new is not None and not df_new.dropna(how="all").empty:
+                    meet_dfs.append((df_new, sheet_new))
+                if df_old is not None and not df_old.dropna(how="all").empty:
+                    meet_dfs.append((df_old, sheet_old))
 
-            if meet_dfs:
-                combined = []
-                for df_meet, sheet_meet in meet_dfs:
-                    temp = df_meet.copy()
-                    temp["__origin_sheet"] = sheet_meet
-                    combined.append(temp)
-                df_meet_all = pd.concat(combined, ignore_index=True, sort=False)
+                if meet_dfs:
+                    combined = []
+                    for df_meet, sheet_meet in meet_dfs:
+                        temp = df_meet.copy()
+                        temp["__origin_sheet"] = sheet_meet
+                        combined.append(temp)
+                    df_meet_all = pd.concat(combined, ignore_index=True, sort=False)
 
-                def get_meet_dedupe_key(row):
-                    meet_id = clean_id(row.get("meetId", ""))
-                    old_id = clean_id(row.get("id", ""))
-                    return meet_id or old_id
+                    def get_meet_dedupe_key(row):
+                        meet_id = clean_id(row.get("meetId", ""))
+                        old_id = clean_id(row.get("id", ""))
+                        return meet_id or old_id
 
-                df_meet_all["__meet_dedupe_key"] = df_meet_all.apply(get_meet_dedupe_key, axis=1)
-                df_meet_all = df_meet_all[df_meet_all["__meet_dedupe_key"].astype(str).str.strip() != ""].copy()
-                df_meet_all = df_meet_all.drop_duplicates(subset=["__meet_dedupe_key"], keep="first")
+                    df_meet_all["__meet_dedupe_key"] = df_meet_all.apply(get_meet_dedupe_key, axis=1)
+                    df_meet_all = df_meet_all[df_meet_all["__meet_dedupe_key"].astype(str).str.strip() != ""].copy()
+                    df_meet_all = df_meet_all.drop_duplicates(subset=["__meet_dedupe_key"], keep="first")
 
-                meet_i = meet_u = meet_s = 0
-                for origin_sheet in [sheet_new, sheet_old]:
-                    if not origin_sheet:
-                        continue
-                    part = df_meet_all[df_meet_all["__origin_sheet"] == origin_sheet].copy()
-                    if part.empty:
-                        continue
-                    part = part.drop(columns=["__meet_dedupe_key", "__origin_sheet"], errors="ignore")
-                    part = part.dropna(axis=1, how="all")
-                    i, u, s = process_meet(conn, part, path, origin_sheet)
-                    meet_i += i
-                    meet_u += u
-                    meet_s += s
+                    meet_i = meet_u = meet_s = 0
+                    for origin_sheet in [sheet_new, sheet_old]:
+                        if not origin_sheet:
+                            continue
+                        part = df_meet_all[df_meet_all["__origin_sheet"] == origin_sheet].copy()
+                        if part.empty:
+                            continue
+                        part = part.drop(columns=["__meet_dedupe_key", "__origin_sheet"], errors="ignore")
+                        part = part.dropna(axis=1, how="all")
+                        i, u, s = process_meet(conn, part, path, origin_sheet)
+                        meet_i += i
+                        meet_u += u
+                        meet_s += s
 
-                total_inserted += meet_i
-                total_updated += meet_u
-                processed_any = True
-                log_func(f"    ✓ meet data 통합 → standard_meet: 신규 {meet_i}건, 갱신 {meet_u}건")
+                    total_inserted += meet_i
+                    total_updated += meet_u
+                    processed_any = True
+                    log_func(f"    ✓ meet data 통합 → standard_meet: 신규 {meet_i}건, 갱신 {meet_u}건")
 
-            # 3. Manager
-            df_mgr, sheet_mgr = read_sheet(path, MANAGER_SHEETS)
-            if df_mgr is not None:
-                i, u, s = process_manager(conn, df_mgr, path, sheet_mgr)
-                total_inserted += i
-                total_updated += u
-                processed_any = True
+                # 3. Manager
+                df_mgr, sheet_mgr = read_sheet(tmp_path, MANAGER_SHEETS)
+                if df_mgr is not None:
+                    i, u, s = process_manager(conn, df_mgr, path, sheet_mgr)
+                    total_inserted += i
+                    total_updated += u
+                    processed_any = True
 
             if processed_any:
                 conn.commit()
