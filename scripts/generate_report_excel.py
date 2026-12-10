@@ -536,6 +536,8 @@ def is_delivery_chat(c):
         return False
     if is_qc_chat(c):
         return False
+    if c.get("journey") == "사후관리/클레임":
+        return False
     return (
         c.get("channel") == "배송접수"
         or c.get("journey") in ("배송/수령", "구매/배송")

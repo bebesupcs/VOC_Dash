@@ -126,7 +126,7 @@ def load_briefing_data(week_key=None):
         return [c for c in clist if c.get("valid") and c.get("sub") != "재통화" and c.get("journey") == "제품사용"]
 
     def filter_deliv(clist):
-        return [c for c in clist if c.get("valid") and (
+        return [c for c in clist if c.get("valid") and c.get("journey") != "사후관리/클레임" and (
             c.get("channel") == "배송접수"
             or c.get("journey") in ("배송/수령", "구매/배송")
             or c.get("mid") == "배송"
@@ -135,8 +135,10 @@ def load_briefing_data(week_key=None):
         )]
 
     def filter_svc(clist):
-        return [c for c in clist if c.get("valid") and c.get("nature") == "클레임" and not (
-            c.get("journey") == "제품사용" or c.get("journey") in ("배송/수령", "구매/배송") or c.get("mid") == "배송"
+        return [c for c in clist if c.get("valid") and c.get("nature") == "클레임" and (
+            c.get("journey") == "사후관리/클레임" or not (
+                c.get("journey") == "제품사용" or c.get("journey") in ("배송/수령", "구매/배송") or c.get("mid") == "배송"
+            )
         )]
 
     cur_qc = filter_qc(cur_chats)

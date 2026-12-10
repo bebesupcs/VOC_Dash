@@ -1686,9 +1686,10 @@ function claimBuckets(chats) {
     // 1. 품질 클레임 우선 판정 (구글 시트 매핑 기준: 고객 여정이 '제품사용'인 건)
   const quality = chats.filter((c) => isQualityClaim(c));
 
-  // 2. 배송 클레임: 품질 클레임이 아니면서 배송 채널/여정/태그에 해당하는 건
+  // 2. 배송 클레임: 품질 클레임이나 명시적 '사후관리/클레임'(서비스)이 아니면서 배송 채널/여정/태그에 해당하는 건
   const delivery = chats.filter((c) =>
-    !quality.includes(c) && (
+    !quality.includes(c) &&
+    c.journey !== "사후관리/클레임" && (
       c.channel === "배송접수" ||
       c.journey === "배송/수령" ||
       c.journey === "구매/배송" ||
