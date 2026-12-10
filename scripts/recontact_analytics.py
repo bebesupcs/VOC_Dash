@@ -484,7 +484,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                     if ev["reopened"]:
                         b["reopened_chats"] += 1
 
-            # 동일 채팅방 재오픈(reopened=1): 전화 채널의 내부 메모 수정용 재오픈은 제외, 순수 채팅/톡톡만 집계
+            # 동일 채팅방 재오픈(reopened=1): 상담사 내부대화/메모 추가 재오픈이 혼재하므로 핵심 KPI 제외, 참고용 별도 기록
             if not ev["is_partner"] and ev["reopened"] == 1 and ch != "전화":
                 text_n = _norm(f"{ev['action']} {ev['note']} {ev['desc']}")
                 is_wait = any(k in text_n for k in WAIT_PROCESS_KW) or any(k in text_n for k in WAIT_SCHEDULE_KW)
@@ -492,14 +492,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                 is_info = any(k in text_n for k in INFO_PHOTO_PREV_KW) or any(k in text_n for k in INFO_PHOTO_CURR_KW)
                 if not is_wait and not is_pay and not is_info:
                     for b in targets:
-                        b["raw_recontact"] += 1
                         b["chat_reopen"] += 1
-                        b["real_recontact"] += 1
-                        b["adj_total_recontact"] += 1
-                    trans_key = f"{ch} → {ch}(재오픈)"
-                    transitions_real[trans_key] += 1
-                    transitions_all[trans_key] += 1
-                    top_tags_real[ev["tags"] or "미분류"] += 1
                     cases_list.append({
                         "dt": ev["dt_str"],
                         "month": m,
@@ -518,7 +511,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                         "outbound_attempted": False,
                         "prev_dt": ev["dt_str"],
                         "prev_tags": ev["tags"][:80],
-                        "curr_tags": f"재오픈 {max(ev['reopen_cnt'], 1)}회",
+                        "curr_tags": f"재오픈 {max(ev['reopen_cnt'], 1)}회 (참고/KPI제외)",
                         "prev_action": (ev["action"] or ev["desc"])[:260],
                         "curr_issue": (ev["issue"] or ev["desc"])[:260],
                     })

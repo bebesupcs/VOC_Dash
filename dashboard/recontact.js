@@ -19,8 +19,8 @@
       badge: "bg-rose-100 text-rose-800 border border-rose-200 font-semibold",
     },
     chat_reopen: {
-      label: "💬 동일창 재오픈",
-      badge: "bg-purple-100 text-purple-800 border border-purple-200 font-semibold",
+      label: "[참고] 동일창 재오픈",
+      badge: "bg-purple-50 text-purple-700 border border-purple-200",
     },
     same_topic_followup: {
       label: "🔁 동일주제 추가·재문의",
@@ -363,7 +363,7 @@
             <div class="mt-1.5 text-[11px] text-zinc-500">
               <button type="button" data-rc-cat="claim_escalation" class="rc-kpi-card underline decoration-dotted font-bold text-red-700 hover:text-red-900">🚨 클레임심화 ${fmtNum(s.claim_escalation)}건</button>
               <span class="mx-1 text-zinc-300">·</span>
-              <span>재오픈 <strong class="text-purple-700">${fmtNum(s.chat_reopen)}건</strong></span>
+              <span>동일주제 ${fmtNum(s.same_topic_followup)}건</span>
             </div>
           </div>
 
@@ -513,12 +513,12 @@
               <select id="rcCatSel" class="rounded-lg border border-black/10 bg-white px-2.5 py-1.5 text-xs text-zinc-700">
                 <option value="all" ${rcCatFilter === "all" ? "selected" : ""}>전체 분류</option>
                 <option value="adj_all" ${rcCatFilter === "adj_all" ? "selected" : ""}>조정 전체 (부재+실질)</option>
-                <option value="real_all" ${rcCatFilter === "real_all" ? "selected" : ""}>실질 재인입 전체 (심화+약속+재오픈+동일주제)</option>
+                <option value="real_all" ${rcCatFilter === "real_all" ? "selected" : ""}>실질 재인입 전체 (심화+약속+동일주제)</option>
                 <option value="claim_escalation" ${rcCatFilter === "claim_escalation" ? "selected" : ""}>🚨 클레임·이슈 심화만</option>
                 <option value="simple_callback" ${rcCatFilter === "simple_callback" ? "selected" : ""}>★ 단순확인 약속만</option>
-                <option value="chat_reopen" ${rcCatFilter === "chat_reopen" ? "selected" : ""}>💬 동일창 재오픈만</option>
                 <option value="same_topic_followup" ${rcCatFilter === "same_topic_followup" ? "selected" : ""}>🔁 동일주제 추가·재문의</option>
                 <option value="missed_or_drop" ${rcCatFilter === "missed_or_drop" ? "selected" : ""}>부재/미응대/시간외</option>
+                <option value="chat_reopen" ${rcCatFilter === "chat_reopen" ? "selected" : ""}>[참고] 동일창 재오픈 (KPI 제외)</option>
                 <option value="excluded_outbound_callback" ${rcCatFilter === "excluded_outbound_callback" ? "selected" : ""}>[제외] 당사발신 부재회신</option>
                 <option value="excluded_bot_ivr" ${rcCatFilter === "excluded_bot_ivr" ? "selected" : ""}>🤖 [제외] IVR·AI이관/동시진행</option>
                 <option value="excluded_wait_process" ${rcCatFilter === "excluded_wait_process" ? "selected" : ""}>[제외] 회수·시일소요</option>
@@ -715,7 +715,7 @@
     const q = (rcSearchQuery || "").trim().toLowerCase();
     const list = (winData.cases || []).filter((c) => {
       if (ctx && typeof ctx.matchCase === "function" && !ctx.matchCase(c)) return false;
-      const realCats = ["claim_escalation", "simple_callback", "chat_reopen", "same_topic_followup", "other_answered"];
+      const realCats = ["claim_escalation", "simple_callback", "same_topic_followup", "other_answered"];
       if (rcCatFilter === "real_all") {
         if (!realCats.includes(c.category)) return false;
       } else if (rcCatFilter === "adj_all") {
