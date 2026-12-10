@@ -53,6 +53,9 @@ INFO_PHOTO_PREV_KW = [
 INFO_PHOTO_CURR_KW = [
     "사진전달", "사진첨부", "사진보냅", "서류보냈", "운송장사진", "송장사진", "캡처"
 ]
+WORKFLOW_FORM_CURR_KW = [
+    "알림폼작성", "입고알림폼", "폼작성", "양식작성", "신청서작성", "설문작성"
+]
 
 OUTBOUND_CALLBACK_CURR_KW = [
     "부재중이와", "부재중보고", "부재중전화", "부재내역", "부재보고",
@@ -161,8 +164,10 @@ def _classify_pair(prev, curr, diff_hours=0.0, has_recent_missed_outbound=False)
     ):
         return "excluded_bot_ivr"
 
-    # 3. 정상 프로세스 제외 ①: 사진·송장·미확인 정보 요청 회신
+    # 3. 정상 프로세스 제외 ①: 사진·송장·미확인 정보 요청 회신 & 워크플로우 정보수집 폼 제출
     if any(k in prev_n for k in INFO_PHOTO_PREV_KW):
+        return "excluded_info_photo"
+    if any(k in curr_n for k in WORKFLOW_FORM_CURR_KW) or prev_n == "테스트":
         return "excluded_info_photo"
     if diff_hours <= 24.0 and any(k in curr_n for k in INFO_PHOTO_CURR_KW):
         return "excluded_info_photo"
