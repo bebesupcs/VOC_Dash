@@ -960,7 +960,7 @@ def generate_email_body_html(bdata, has_inline_img=False, excel_filename=""):
         <div style="font-size: 13px; font-weight: 800; color: #0f766e; margin-bottom: 8px;">
           🖼️ 주간 VOC 종합 리포트 요약 화면 ({wom})
         </div>
-        <div style="border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; background: #ffffff;">
+        <div style="border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; background: #ffffff;">
           <img src="cid:voc_report_img" alt="베베숲 주간 VOC 종합 리포트" style="display: block; width: 100%; height: auto;">
         </div>
       </div>
@@ -1068,14 +1068,6 @@ def generate_email_body_html(bdata, has_inline_img=False, excel_filename=""):
       </div>
 
       {inline_img_block}
-
-      <!-- 엑셀 첨부 안내 -->
-      <div style="background-color: #f8fafc; border: 1.5px dashed #cbd5e1; border-radius: 10px; padding: 12px; text-align: center; margin-bottom: 18px;">
-        <div style="font-size: 12.5px; font-weight: 700; color: #334155;">📎 상세 분석 리포트 엑셀 파일 첨부</div>
-        <p style="margin: 3px 0 0; font-size: 11.5px; color: #64748b;">
-          첨부파일: <strong>{excel_disp}</strong> (요약·품질·배송·서비스·Raw 시트 완비)
-        </p>
-      </div>
 
       <!-- 바로가기 버튼 및 접속 주소 안내 -->
       <div style="text-align: center; margin: 18px 0 10px;">
