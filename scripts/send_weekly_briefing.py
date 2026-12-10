@@ -28,6 +28,7 @@ from pathlib import Path
 from collections import Counter
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.mime.image import MIMEImage
 from email.mime.application import MIMEApplication
 from email.header import Header
 from datetime import datetime
@@ -763,124 +764,145 @@ def convert_html_to_pdf(html_path, output_pdf_path):
     return output_pdf_path
 
 
-def generate_email_body_html(bdata):
-    """모바일 및 PC 메일함에서 바로 읽는 고품질 반응형 이메일 본문 (대시보드 3대 부문 개별 노출)"""
+def generate_report_image_bytes(week_key):
+    """대시보드 PDF 추출 화면(#reportView article)과 100% 동일한 고화질 PNG 이미지 바이트 생성"""
+    import urllib.request
+    port = os.environ.get("PORT", "8080")
+    api_url = f"http://127.0.0.1:{port}/api/export_report_pdf?period={week_key}&mode=weekly&format=png"
+    req = urllib.request.Request(api_url)
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        if resp.status == 200:
+            png_bytes = resp.read()
+            if png_bytes and png_bytes[:4] == b"\x89PNG":
+                return png_bytes
+    return None
+
+
+def generate_email_body_html(bdata, has_inline_img=False, excel_filename=""):
+    """모바일 및 PC 메일함에서 바로 읽는 주간 VOC 핵심 브리핑 본문 (TOP 5 요약 + 리포트 화면 이미지 인라인 삽입)"""
     w = bdata["cur_week"]
     label = w.get("label", w.get("key"))
     key = w.get("key")
     wom = w.get("week_of_month", "")
 
-    # 최신 활성 Cloudflare 터널 주소 또는 기본 주소 동적 획득
-    dashboard_url = "http://192.168.0.12:8080"
-    for pub_candidate in [
-        PROJECT_ROOT / "dashboard" / "public_url.txt",
-        Path(r"X:\_개발소스_백업\최신소스\dashboard\public_url.txt")
-    ]:
-        if pub_candidate.exists():
-            try:
-                content = pub_candidate.read_text(encoding="utf-8").strip()
-                if content.startswith("http"):
-                    dashboard_url = content
-                    break
-            except Exception:
-                pass
-
     anomaly_items = ""
     if bdata["anomalies"]:
         for a in bdata["anomalies"]:
+            clean_name = str(a["name"]).replace("[None] ", "").replace("[None]", "").strip()
             anomaly_items += f"""
             <li style="margin-bottom: 5px;">
-              <strong>⚠️ {a['name']}</strong>: <span style="color:#b91c1c; font-weight:700;">{a['count']}건</span> 
+              <strong>⚠️ {clean_name}</strong>: <span style="color:#b91c1c; font-weight:700;">{a['count']}건</span>
               (최근 4주 평균 {a['prev_avg']}건 대비 <strong style="color:#dc2626;">+{a['surge_pct']}%</strong> 급증)
             </li>
             """
     else:
-        anomaly_items = '<li style="color:#15803d;">✅ 이번 주 전기간 대비 비정상 급증 이상 징후 없음</li>'
+        anomaly_items = '<li style="color:#15803d;">✅ 이번 주 최근 4주 평균 대비 비정상 급증 이상 징후 없음</li>'
 
     def mini_top5(items):
-        if not items: return '<tr><td colspan="2" style="color:#94a3b8; font-size:11px;">내역 없음</td></tr>'
+        if not items:
+            return '<tr><td colspan="2" style="color:#94a3b8; font-size:11px;">내역 없음</td></tr>'
         res = ""
-        for i, it in enumerate(items[:3]):
-            res += f'<tr><td style="font-size:11px; color:#475569; padding:2px 0;">{i+1}. {it["name"]}</td><td style="font-size:11px; font-weight:700; text-align:right; padding:2px 0;">{it["count"]}건</td></tr>'
+        for i, it in enumerate(items[:5]):
+            res += f'<tr><td style="font-size:11.5px; color:#334155; padding:3px 0;">{i+1}. {it["name"]}</td><td style="font-size:11.5px; font-weight:700; color:#0f172a; text-align:right; padding:3px 0; white-space:nowrap;">{it["count"]}건</td></tr>'
         return res
+
+    inline_img_block = ""
+    if has_inline_img:
+        inline_img_block = f"""
+      <!-- 4. 대시보드 공식 리포트 화면 이미지 (PDF 추출 화면 동일) -->
+      <div style="margin-bottom: 18px;">
+        <div style="font-size: 13px; font-weight: 800; color: #0f766e; margin-bottom: 8px;">
+          🖼️ 주간 VOC 종합 리포트 요약 화면 ({wom})
+        </div>
+        <div style="border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; background: #ffffff;">
+          <img src="cid:voc_report_img" alt="베베숲 주간 VOC 종합 리포트" style="display: block; width: 100%; height: auto;">
+        </div>
+      </div>
+        """
+
+    excel_disp = excel_filename or f"[CX팀]_VOC_분석종합리포트_{key}.xlsx"
 
     html = f"""<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"></head>
 <body style="margin: 0; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Segoe UI', Roboto, sans-serif; background-color: #f1f5f9;">
-  <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 16px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;">
+  <div style="max-width: 780px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 16px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;">
     
     <!-- Top Header Banner -->
-    <div style="background: linear-gradient(135deg, #0f766e 0%, #0d9488 100%); padding: 24px; color: #ffffff;">
+    <div style="background: linear-gradient(135deg, #0f766e 0%, #0d9488 100%); padding: 24px 26px; color: #ffffff;">
       <div style="font-size: 11px; font-weight: 700; color: #ccfbf1; letter-spacing: 0.5px; text-transform: uppercase;">Bebesup CX Team · Weekly Briefing</div>
-      <h1 style="margin: 6px 0 0; font-size: 19px; font-weight: 800; letter-spacing: -0.5px;">[CX팀] {wom} VOC 핵심 브리핑</h1>
-      <p style="margin: 3px 0 0; font-size: 12px; color: #e0e7ff;">기간: {label} ({key})</p>
+      <h1 style="margin: 6px 0 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px;">[CX팀] {wom} VOC 핵심 브리핑</h1>
+      <p style="margin: 4px 0 0; font-size: 12.5px; color: #e0e7ff;">집계 기간: {label} ({key})</p>
     </div>
 
     <!-- Main Body -->
-    <div style="padding: 22px;">
+    <div style="padding: 24px;">
       
       <!-- Greeting -->
-      <p style="margin: 0 0 16px; font-size: 13px; color: #334155; line-height: 1.6;">
+      <p style="margin: 0 0 16px; font-size: 13.5px; color: #334155; line-height: 1.6;">
         안녕하십니까, <strong>베베숲 고객경험(CX)팀</strong>입니다.<br>
-        지난주({wom}) VOC 종합 지표와 <strong>3대 부문(품질/배송/서비스) 개별 현황 및 이상 징후</strong>를 보고해 드립니다.
+        지난주({wom}) VOC 주요 지표와 <strong>3대 부문(품질·배송·서비스) TOP 5 핵심 이슈</strong>를 요약 보고드립니다.
       </p>
 
-      <!-- 1. VOC 요약 4개 카드 -->
-      <table style="width: 100%; border-collapse: separate; border-spacing: 6px; margin-bottom: 16px;">
+      <!-- 1. 핵심 요약 4개 카드 -->
+      <table style="width: 100%; border-collapse: separate; border-spacing: 8px; margin-bottom: 18px;">
         <tr>
-          <td style="width: 50%; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; vertical-align: top;">
-            <div style="font-size: 10.5px; color: #64748b; font-weight: 700;">전체 VOC 총 인입</div>
-            <div style="font-size: 20px; font-weight: 800; color: #0f172a; margin: 2px 0; font-family: monospace;">{bdata['total']:,}건</div>
-            <div style="font-size: 10.5px; font-weight: 700; color: {'#16a34a' if bdata['diff_total'] <= 0 else '#dc2626'};">
+          <td style="width: 25%; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; vertical-align: top;">
+            <div style="font-size: 11px; color: #64748b; font-weight: 700;">전체 VOC 총 인입</div>
+            <div style="font-size: 20px; font-weight: 800; color: #0f172a; margin: 3px 0; font-family: monospace;">{bdata['total']:,}건</div>
+            <div style="font-size: 11px; font-weight: 700; color: {'#16a34a' if bdata['diff_total'] <= 0 else '#dc2626'};">
               전주대비 {bdata['diff_total']:+d}건 ({bdata['pct_total']:+}%)
             </div>
             <div style="font-size: 10px; color: #94a3b8; margin-top: 3px;">콜 {bdata['calls']} · 챗 {bdata['chats']} · 게시판 {bdata['board']}</div>
           </td>
-          <td style="width: 50%; background: #f0fdfa; border: 1px solid #ccfbf1; border-radius: 10px; padding: 12px; vertical-align: top;">
-            <div style="font-size: 10.5px; color: #0f766e; font-weight: 700;">품질 클레임 (제품사용)</div>
-            <div style="font-size: 20px; font-weight: 800; color: #0f766e; margin: 2px 0; font-family: monospace;">{bdata['qc_total']:,}건</div>
-            <div style="font-size: 10.5px; font-weight: 700; color: {'#16a34a' if bdata['qc_diff'] <= 0 else '#dc2626'};">
+          <td style="width: 25%; background: #f0fdfa; border: 1px solid #ccfbf1; border-radius: 10px; padding: 12px; vertical-align: top;">
+            <div style="font-size: 11px; color: #0f766e; font-weight: 700;">품질 클레임</div>
+            <div style="font-size: 20px; font-weight: 800; color: #0f766e; margin: 3px 0; font-family: monospace;">{bdata['qc_total']:,}건</div>
+            <div style="font-size: 11px; font-weight: 700; color: {'#16a34a' if bdata['qc_diff'] <= 0 else '#dc2626'};">
               전주대비 {bdata['qc_diff']:+d}건
             </div>
-            <div style="font-size: 10px; color: #0f766e; margin-top: 3px;">물티슈/홈 클레임 합산</div>
+            <div style="font-size: 10px; color: #0f766e; margin-top: 3px;">물티슈/홈 합산</div>
           </td>
-        </tr>
-        <tr>
-          <td style="width: 50%; background: #f0f9ff; border: 1px solid #e0f2fe; border-radius: 10px; padding: 12px; vertical-align: top;">
-            <div style="font-size: 10.5px; color: #0284c7; font-weight: 700;">배송 클레임 (물류원장)</div>
-            <div style="font-size: 18px; font-weight: 800; color: #0284c7; margin: 2px 0; font-family: monospace;">{bdata['deliv_total']:,}건</div>
-            <div style="font-size: 10.5px; color: #64748b;">전주대비 {bdata['deliv_diff']:+d}건</div>
+          <td style="width: 25%; background: #f0f9ff; border: 1px solid #e0f2fe; border-radius: 10px; padding: 12px; vertical-align: top;">
+            <div style="font-size: 11px; color: #0284c7; font-weight: 700;">배송 클레임</div>
+            <div style="font-size: 20px; font-weight: 800; color: #0284c7; margin: 3px 0; font-family: monospace;">{bdata['deliv_total']:,}건</div>
+            <div style="font-size: 11px; font-weight: 700; color: {'#16a34a' if bdata['deliv_diff'] <= 0 else '#dc2626'};">
+              전주대비 {bdata['deliv_diff']:+d}건
+            </div>
+            <div style="font-size: 10px; color: #0284c7; margin-top: 3px;">물류원장 기준</div>
           </td>
-          <td style="width: 50%; background: #eef2ff; border: 1px solid #e0e7ff; border-radius: 10px; padding: 12px; vertical-align: top;">
-            <div style="font-size: 10.5px; color: #6366f1; font-weight: 700;">서비스 클레임</div>
-            <div style="font-size: 18px; font-weight: 800; color: #6366f1; margin: 2px 0; font-family: monospace;">{bdata['svc_total']:,}건</div>
-            <div style="font-size: 10.5px; color: #64748b;">전주대비 {bdata['svc_diff']:+d}건</div>
+          <td style="width: 25%; background: #eef2ff; border: 1px solid #e0e7ff; border-radius: 10px; padding: 12px; vertical-align: top;">
+            <div style="font-size: 11px; color: #6366f1; font-weight: 700;">서비스 클레임</div>
+            <div style="font-size: 20px; font-weight: 800; color: #6366f1; margin: 3px 0; font-family: monospace;">{bdata['svc_total']:,}건</div>
+            <div style="font-size: 11px; font-weight: 700; color: {'#16a34a' if bdata['svc_diff'] <= 0 else '#dc2626'};">
+              전주대비 {bdata['svc_diff']:+d}건
+            </div>
+            <div style="font-size: 10px; color: #6366f1; margin-top: 3px;">사후관리/응대</div>
           </td>
         </tr>
       </table>
 
-      <!-- 2. 부문별 클레임 현황 (품질/배송/서비스 개별 노출) -->
+      <!-- 2. 3대 부문별 주요 이슈 TOP 5 -->
       <div style="margin-bottom: 18px;">
-        <div style="font-size: 12.5px; font-weight: 800; color: #0f766e; margin-bottom: 8px;">
-          📊 3대 부문별 주요 클레임 TOP 3 (개별 노출)
+        <div style="font-size: 13px; font-weight: 800; color: #0f766e; margin-bottom: 8px;">
+          📊 3대 부문별 주요 이슈 TOP 5
         </div>
         <table style="width: 100%; border-collapse: separate; border-spacing: 6px;">
           <tr>
-            <td style="width: 33.3%; background: #fafafa; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; vertical-align: top;">
-              <div style="font-size: 11px; font-weight: 800; color: #0f766e; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; margin-bottom: 4px;">
+            <td style="width: 33.3%; background: #fafafa; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; vertical-align: top;">
+              <div style="font-size: 11.5px; font-weight: 800; color: #0f766e; border-bottom: 1px solid #e2e8f0; padding-bottom: 5px; margin-bottom: 6px;">
                 🔬 품질 ({bdata['qc_total']}건)
               </div>
               <table style="width: 100%;">{mini_top5(bdata['qc_top5'])}</table>
             </td>
-            <td style="width: 33.3%; background: #fafafa; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; vertical-align: top;">
-              <div style="font-size: 11px; font-weight: 800; color: #0284c7; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; margin-bottom: 4px;">
+            <td style="width: 33.3%; background: #fafafa; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; vertical-align: top;">
+              <div style="font-size: 11.5px; font-weight: 800; color: #0284c7; border-bottom: 1px solid #e2e8f0; padding-bottom: 5px; margin-bottom: 6px;">
                 🚚 배송 ({bdata['deliv_total']}건)
               </div>
               <table style="width: 100%;">{mini_top5(bdata['deliv_top5'])}</table>
             </td>
-            <td style="width: 33.3%; background: #fafafa; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; vertical-align: top;">
-              <div style="font-size: 11px; font-weight: 800; color: #6366f1; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; margin-bottom: 4px;">
+            <td style="width: 33.3%; background: #fafafa; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; vertical-align: top;">
+              <div style="font-size: 11.5px; font-weight: 800; color: #6366f1; border-bottom: 1px solid #e2e8f0; padding-bottom: 5px; margin-bottom: 6px;">
                 💬 서비스 ({bdata['svc_total']}건)
               </div>
               <table style="width: 100%;">{mini_top5(bdata['svc_top5'])}</table>
@@ -891,19 +913,21 @@ def generate_email_body_html(bdata):
 
       <!-- 3. 이상 징후 배너 -->
       <div style="background-color: #fff1f2; border: 1.5px solid #fecdd3; border-radius: 10px; padding: 14px; margin-bottom: 18px;">
-        <div style="font-size: 12px; font-weight: 800; color: #9f1239; margin-bottom: 6px;">
-          🚨 [A방식] 최근 4주 평균 대비 비정상 급증 이상 징후 (Spike Detection)
+        <div style="font-size: 12.5px; font-weight: 800; color: #9f1239; margin-bottom: 6px;">
+          🚨 최근 4주 평균 대비 급증 이슈 알림
         </div>
         <ul style="margin: 0; padding-left: 18px; font-size: 11.5px; color: #881337; line-height: 1.6;">
           {anomaly_items}
         </ul>
       </div>
 
-      <!-- PDF 첨부 안내 -->
+      {inline_img_block}
+
+      <!-- 엑셀 첨부 안내 -->
       <div style="background-color: #f8fafc; border: 1.5px dashed #cbd5e1; border-radius: 10px; padding: 12px; text-align: center; margin-bottom: 18px;">
-        <div style="font-size: 12.5px; font-weight: 700; color: #334155;">📎 대시보드 리포트 추출 화면과 동일한 PDF 문서 첨부</div>
-        <p style="margin: 3px 0 0; font-size: 11px; color: #64748b;">
-          첨부파일: <strong>베베숲_주간_VOC_리포트_{key}.pdf</strong> (대시보드 5대 표준 섹션 완비)
+        <div style="font-size: 12.5px; font-weight: 700; color: #334155;">📎 상세 분석 리포트 엑셀 파일 첨부</div>
+        <p style="margin: 3px 0 0; font-size: 11.5px; color: #64748b;">
+          첨부파일: <strong>{excel_disp}</strong> (요약·품질·배송·서비스·Raw 시트 완비)
         </p>
       </div>
 
@@ -932,55 +956,93 @@ def generate_email_body_html(bdata):
 
 
 def send_weekly_briefing_email(to_email, week_key=None, attach_pdf=True):
-    """주간 브리핑 메일 및 대시보드 공식 규격 PDF 리포트 생성 후 전송"""
+    """주간 브리핑 메일 (본문: TOP 5 요약 + 리포트 화면 PNG 이미지 / 첨부: 공식 리포트 엑셀 .xlsx) 생성 및 전송"""
     print(f"[BRIEFING] 데이터 분석 시작 (주차: {week_key or '최신'})...")
     bdata = load_briefing_data(week_key)
     w_key = bdata["cur_week"]["key"]
     w_om = bdata["cur_week"]["week_of_month"]
 
+    # 1. 본문 인라인용 리포트 화면 PNG 이미지 생성 (PDF 추출 화면과 100% 동일)
+    report_png_bytes = None
+    try:
+        print("[BRIEFING] 대시보드 리포트 화면 고화질 PNG 이미지 생성 중...")
+        report_png_bytes = generate_report_image_bytes(w_key)
+        if report_png_bytes:
+            print(f"[BRIEFING] 리포트 PNG 이미지 생성 성공 ({len(report_png_bytes):,} bytes)")
+    except Exception as img_err:
+        print(f"[BRIEFING] 리포트 PNG 이미지 생성 경고: {img_err}")
+
+    # 2. 첨부파일용 공식 리포트 엑셀(.xlsx) 생성
+    excel_bytes = None
+    excel_filename = f"[CX팀]_VOC_분석종합리포트_{w_key}.xlsx"
+    try:
+        print("[BRIEFING] 공식 리포트 엑셀(.xlsx) 생성 중...")
+        import importlib
+        sys.path.append(str(Path(__file__).resolve().parent))
+        import generate_report_excel
+        importlib.reload(generate_report_excel)
+
+        # 저장된 메모/인사이트 함께 반영
+        memos = []
+        insights = {}
+        memo_file = PROJECT_ROOT / "dashboard" / "voc_memos.json"
+        if memo_file.exists():
+            try:
+                m_raw = json.loads(memo_file.read_text(encoding="utf-8"))
+                if isinstance(m_raw, dict):
+                    memos = m_raw.get(w_key, []) or []
+                elif isinstance(m_raw, list):
+                    memos = m_raw
+            except Exception:
+                pass
+        ins_file = PROJECT_ROOT / "dashboard" / "voc_cat_insights.json"
+        if ins_file.exists():
+            try:
+                insights = json.loads(ins_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+
+        excel_bytes, period_disp = generate_report_excel.generate_report_excel_bytes(
+            w_key, memos=memos, insights=insights
+        )
+        safe_name = period_disp.replace(" ", "_").replace("(", "").replace(")", "")
+        excel_filename = f"[CX팀]_VOC_분석종합리포트_{safe_name}.xlsx"
+        print(f"[BRIEFING] 리포트 엑셀 생성 성공: {excel_filename} ({len(excel_bytes):,} bytes)")
+    except Exception as ex_err:
+        print(f"[BRIEFING] 리포트 엑셀 생성 오류: {ex_err}")
+
     subject = f"[베베숲 CX팀] {w_om} ({w_key}) 주간 VOC 핵심 브리핑 및 종합 분석 리포트"
-    html_body = generate_email_body_html(bdata)
+    html_body = generate_email_body_html(
+        bdata,
+        has_inline_img=(report_png_bytes is not None),
+        excel_filename=excel_filename,
+    )
 
     msg = MIMEMultipart("mixed")
     msg["Subject"] = Header(subject, "utf-8")
     msg["From"] = Header("베베숲 CX팀 <cx@bebesup.co.kr>", "utf-8")
     msg["To"] = to_email
 
-    msg_body = MIMEText(html_body, "html", "utf-8")
-    msg.attach(msg_body)
+    # HTML 본문 + 인라인 리포트 이미지(related)
+    msg_related = MIMEMultipart("related")
+    msg_related.attach(MIMEText(html_body, "html", "utf-8"))
+    if report_png_bytes:
+        img_part = MIMEImage(report_png_bytes, _subtype="png")
+        img_part.add_header("Content-ID", "<voc_report_img>")
+        img_part.add_header("Content-Disposition", "inline", filename=f"VOC_리포트_{w_key}.png")
+        msg_related.attach(img_part)
+    msg.attach(msg_related)
+
+    # 공식 리포트 엑셀(.xlsx) 첨부
+    if excel_bytes:
+        xlsx_part = MIMEApplication(
+            excel_bytes,
+            _subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        xlsx_part.add_header("Content-Disposition", "attachment", filename=("utf-8", "", excel_filename))
+        msg.attach(xlsx_part)
 
     pdf_path = None
-    if attach_pdf:
-        temp_pdf = PROJECT_ROOT / f"베베숲_주간_VOC_리포트_{w_key}.pdf"
-        try:
-            print("[BRIEFING] 실제 대시보드 리포트 화면 기반 고화질 PDF 생성 중 (Chart.js 차트 그래픽 포함)...")
-            pdf_path = generate_real_dashboard_pdf(w_key, temp_pdf)
-            print(f"[BRIEFING] PDF 생성 성공: {pdf_path} (크기: {os.path.getsize(pdf_path):,} bytes)")
-
-            with open(pdf_path, "rb") as pf:
-                part = MIMEApplication(pf.read(), _subtype="pdf")
-                filename = f"베베숲_주간_VOC_리포트_{w_key}.pdf"
-                part.add_header("Content-Disposition", "attachment", filename=("utf-8", "", filename))
-                msg.attach(part)
-        except Exception as e:
-            print(f"[BRIEFING] 실제 대시보드 PDF 생성 예외 ({e}), 폴백 HTML 모드로 재시도...")
-            temp_html = PROJECT_ROOT / f"temp_report_{w_key}.html"
-            try:
-                printable_html = generate_dashboard_style_report_html(bdata)
-                with open(temp_html, "w", encoding="utf-8") as f:
-                    f.write(printable_html)
-                pdf_path = convert_html_to_pdf(temp_html, temp_pdf)
-                with open(pdf_path, "rb") as pf:
-                    part = MIMEApplication(pf.read(), _subtype="pdf")
-                    filename = f"베베숲_주간_VOC_리포트_{w_key}.pdf"
-                    part.add_header("Content-Disposition", "attachment", filename=("utf-8", "", filename))
-                    msg.attach(part)
-            except Exception as e2:
-                print(f"[BRIEFING] PDF 생성 경고 (본문만 발송 진행): {e2}")
-            finally:
-                if temp_html.exists():
-                    try: os.remove(temp_html)
-                    except Exception: pass
 
     # 메일 발송 (Custom SMTP or Hiworks MX)
     sent = False

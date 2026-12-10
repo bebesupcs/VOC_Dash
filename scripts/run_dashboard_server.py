@@ -194,7 +194,8 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
             target_period = query_params.get("period", [None])[0]
             target_mode = query_params.get("mode", ["weekly"])[0]
             risk_enabled = query_params.get("riskEnabled", ["0"])[0] in ("1", "true", "True")
-            self.handle_export_pdf(target_period, target_mode=target_mode, risk_enabled=risk_enabled)
+            out_format = query_params.get("format", ["pdf"])[0].lower()
+            self.handle_export_pdf(target_period, target_mode=target_mode, risk_enabled=risk_enabled, out_format=out_format)
             return
         elif clean_path == "/api/claim_photos":
             from urllib.parse import parse_qs, urlparse
@@ -446,7 +447,7 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(json.dumps({"ok": True, "message": "Server restarting..."}, ensure_ascii=False).encode("utf-8"))
             threading.Timer(1.0, lambda: os._exit(0)).start()
             return
-    def handle_export_pdf(self, target_period=None, target_mode="weekly", risk_enabled=False):
+    def handle_export_pdf(self, target_period=None, target_mode="weekly", risk_enabled=False, out_format="pdf"):
         try:
             import asyncio
             from playwright.async_api import async_playwright
@@ -592,6 +593,11 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
                     await page.wait_for_timeout(600)
 
                     article = await page.wait_for_selector("#reportView article")
+                    if out_format == "png":
+                        png_bytes = await article.screenshot(type="png")
+                        await browser.close()
+                        return png_bytes
+
                     box = await article.bounding_box()
                     pdf_w = math.ceil((box["width"] if box else 1120) + 36)
                     pdf_h = math.ceil((box["height"] if box else 1300) + 36)
@@ -607,16 +613,24 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
                     await browser.close()
                     return pdf_bytes
 
-            pdf_data = asyncio.run(_gen())
+            out_data = asyncio.run(_gen())
             safe_p = (target_period or "리포트").replace("/", "_").replace(":", "_").replace(" ", "_")
+            if out_format == "png":
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(out_data)))
+                self.end_headers()
+                self.wfile.write(out_data)
+                return
+
             filename = f"[베베숲]_VOC_분석_종합리포트_{safe_p}.pdf"
 
             self.send_response(200)
             self.send_header("Content-Type", "application/pdf")
             self.send_header("Content-Disposition", f'attachment; filename="{quote(filename)}"; filename*=UTF-8\'\'{quote(filename)}')
-            self.send_header("Content-Length", str(len(pdf_data)))
+            self.send_header("Content-Length", str(len(out_data)))
             self.end_headers()
-            self.wfile.write(pdf_data)
+            self.wfile.write(out_data)
         except Exception as e:
             self.send_response(500)
             self.send_header("Content-Type", "application/json; charset=utf-8")
