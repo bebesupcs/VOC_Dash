@@ -11,6 +11,7 @@ import csv
 import io
 import urllib.request
 import datetime
+from copy import copy
 import openpyxl
 from pathlib import Path
 
@@ -116,17 +117,42 @@ def sync_board_from_google_sheet(log_func=print):
                         except Exception:
                             pass
 
-        # 3-2. 4행부터 일자별 데이터 및 일자별 합계 갱신
+        # 3-2. 4행부터 일자별 데이터 및 일자별 합계 갱신 (템플릿에 없는 신규 날짜는 마지막 행 서식 복사 후 바로 아래 행에 자동 추가)
+        style_src_row = max(tpl_date_row.values()) if tpl_date_row else 4
+        next_row = style_src_row + 1
         updated_dates = 0
+        added_dates = 0
+
         for r_data in gs_rows[4:]:
             if len(r_data) < 8:
                 continue
             dt_str = r_data[6].strip()
             ndt = norm_dt(dt_str)
-            if not ndt or ndt not in tpl_date_row:
+            if not ndt:
                 continue
 
-            row_idx = tpl_date_row[ndt]
+            if ndt in tpl_date_row:
+                row_idx = tpl_date_row[ndt]
+            else:
+                row_idx = next_row
+                next_row += 1
+                tpl_date_row[ndt] = row_idx
+                added_dates += 1
+                # 기존 마지막 데이터 행의 서식 및 행 높이 100% 복제
+                if ws.row_dimensions[style_src_row].height is not None:
+                    ws.row_dimensions[row_idx].height = ws.row_dimensions[style_src_row].height
+                for c_idx in range(1, ws.max_column + 1):
+                    src_cell = ws.cell(style_src_row, c_idx)
+                    dst_cell = ws.cell(row_idx, c_idx)
+                    if src_cell.has_style:
+                        dst_cell.font = copy(src_cell.font)
+                        dst_cell.border = copy(src_cell.border)
+                        dst_cell.fill = copy(src_cell.fill)
+                        dst_cell.number_format = src_cell.number_format
+                        dst_cell.protection = copy(src_cell.protection)
+                        dst_cell.alignment = copy(src_cell.alignment)
+                ws.cell(row_idx, 1).value = dt_str
+
             updated_dates += 1
             for gs_idx, mall_name in gs_col_map.items():
                 if gs_idx < len(r_data):
@@ -139,7 +165,7 @@ def sync_board_from_google_sheet(log_func=print):
                         except Exception:
                             cell_target.value = raw_val
                     else:
-                        pass
+                        cell_target.value = None
 
         # 4. 대상 경로에 저장
         target_paths = [NAS_BOARD_FILE, BACKUP_BOARD_FILE, CONTAINER_BOARD_FILE]
@@ -153,8 +179,9 @@ def sync_board_from_google_sheet(log_func=print):
             except Exception:
                 pass
 
-        log_func(f"  ✨ 원본 디자인·서식 100% 유지하며 구글 시트 최신 {updated_dates}일치 데이터 동기화 완료!")
-        return True, f"총 {updated_dates}일치 서식 보존 갱신 완료"
+        add_msg = f" (신규 {added_dates}일 행 자동 추가)" if added_dates > 0 else ""
+        log_func(f"  ✨ 원본 디자인·서식 100% 유지하며 구글 시트 최신 {updated_dates}일치 데이터 동기화 완료!{add_msg}")
+        return True, f"총 {updated_dates}일치 서식 보존 갱신 완료{add_msg}"
     except Exception as e:
         log_func(f"  ❌ 서식 보존 동기화 오류: {e}")
         return False, str(e)
