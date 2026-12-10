@@ -767,14 +767,115 @@ def convert_html_to_pdf(html_path, output_pdf_path):
 def generate_report_image_bytes(week_key):
     """대시보드 PDF 추출 화면(#reportView article)과 100% 동일한 고화질 PNG 이미지 바이트 생성"""
     import urllib.request
-    port = os.environ.get("PORT", "8080")
-    api_url = f"http://127.0.0.1:{port}/api/export_report_pdf?period={week_key}&mode=weekly&format=png"
-    req = urllib.request.Request(api_url)
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        if resp.status == 200:
-            png_bytes = resp.read()
-            if png_bytes and png_bytes[:4] == b"\x89PNG":
+    import tempfile
+
+    # 1순위: 실행 중인 대시보드 서버의 공식 Playwright PNG API 호출
+    try:
+        port = os.environ.get("PORT", "8080")
+        api_url = f"http://127.0.0.1:{port}/api/export_report_pdf?period={week_key}&mode=weekly&format=png"
+        req = urllib.request.Request(api_url)
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            if resp.status == 200:
+                png_bytes = resp.read()
+                if png_bytes and png_bytes[:4] == b"\x89PNG":
+                    return png_bytes
+    except Exception as api_err:
+        print(f"[BRIEFING] 서버 PNG API 폴백 전환: {api_err}")
+
+    # 2순위: Playwright로 대시보드 리포트 화면(#reportView article) 정밀 캡처 (로그인 창 제외, 차트 완벽 렌더링)
+    try:
+        import asyncio
+        import shutil
+        from playwright.async_api import async_playwright
+
+        class SilentHandler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, directory=str(PROJECT_ROOT / "dashboard"), **kwargs)
+            def log_message(self, format, *args):
+                pass
+
+        httpd = socketserver.TCPServer(("127.0.0.1", 0), SilentHandler)
+        local_port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+
+        async def _capture_png():
+            async with async_playwright() as p:
+                launch_args = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
+                sys_chromium = shutil.which("chromium") or shutil.which("chromium-browser") or shutil.which("google-chrome")
+                if os.name != "nt" and sys_chromium:
+                    browser = await p.chromium.launch(executable_path=sys_chromium, args=launch_args)
+                else:
+                    try:
+                        browser = await p.chromium.launch(channel="msedge", args=launch_args)
+                    except Exception:
+                        browser = await p.chromium.launch(args=launch_args)
+
+                page = await browser.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=2)
+                await page.emulate_media(media="screen")
+                await page.goto(f"http://127.0.0.1:{local_port}/index.html?print=true", wait_until="networkidle")
+                await page.wait_for_timeout(800)
+
+                await page.evaluate(f"""() => {{
+                    const E = window.VOC_ENGINE || window.E;
+                    const R = window.VOC_RENDER || {{}};
+                    if (typeof switchView === 'function') switchView('report');
+                    else if (R.switchView) R.switchView('report');
+                    if (E) {{
+                        if (E.state) E.state.mode = 'weekly';
+                        const list = E.getPeriodList();
+                        const idx = list.findIndex(p => p.key === '{week_key}' || p.label === '{week_key}');
+                        if (idx !== -1) {{
+                            E.state.periodIndex = idx;
+                            const pSel = document.getElementById('periodSelect');
+                            if (pSel) pSel.value = String(idx);
+                        }}
+                    }}
+                    if (typeof renderReport === 'function') renderReport();
+                    else if (R.renderReport) R.renderReport();
+                    else if (window.renderReport) window.renderReport();
+                }}""")
+                await page.wait_for_timeout(600)
+
+                await page.evaluate("""() => {
+                    const rSec = document.getElementById('reportRiskSection');
+                    if (rSec) rSec.style.display = 'none';
+                    const memoSec = document.getElementById('reportMemoSection');
+                    if (memoSec && memoSec.innerText && memoSec.innerText.includes('등록된 코멘트가 없습니다')) {
+                        memoSec.style.display = 'none';
+                    }
+                    const style = document.createElement('style');
+                    style.innerHTML = `
+                        aside, #appSidebar, header, #authLoginPage, #periodControls,
+                        #openSidebarBtn, #mobileActiveTabBadge, #toastContainer,
+                        #reportActionButtons, #reportExportExcel, #reportExportPdf, #reportPrint,
+                        .is-print-hidden, .pillar-comment-form, .delete-comment-btn, .add-comment-btn, .group\\/tip,
+                        #dashboardView, #qualityView, #deliveryView, #serviceView, #channelView, #compensationView,
+                        main > p.text-center { display: none !important; }
+                        html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !important; overflow: visible !important; height: auto !important; }
+                        main { margin: 0 !important; padding: 0 !important; max-width: none !important; width: 100% !important; }
+                        #reportView { display: block !important; margin: 0 !important; padding: 18px !important; background: #ffffff !important; width: fit-content !important; }
+                        #reportView article { width: 1120px !important; max-width: 1120px !important; min-width: 1120px !important; margin: 0 !important; box-shadow: none !important; border: none !important; }
+                    `;
+                    document.head.appendChild(style);
+                    window.dispatchEvent(new Event('resize'));
+                    if (typeof Chart !== 'undefined') {
+                        for (let id in Chart.instances) Chart.instances[id].resize();
+                    }
+                }""")
+                await page.wait_for_timeout(700)
+
+                article = await page.wait_for_selector("#reportView article")
+                png_bytes = await article.screenshot(type="png")
+                await browser.close()
                 return png_bytes
+
+        try:
+            return asyncio.run(_capture_png())
+        finally:
+            httpd.shutdown()
+    except Exception as pw_err:
+        print(f"[BRIEFING] Playwright PNG 캡처 예외: {pw_err}")
     return None
 
 
