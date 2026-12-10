@@ -767,7 +767,6 @@ def convert_html_to_pdf(html_path, output_pdf_path):
 def generate_report_image_bytes(week_key):
     """대시보드 PDF 추출 화면(#reportView article)과 100% 동일한 고화질 PNG 이미지 바이트 생성"""
     import urllib.request
-    import tempfile
 
     # 1순위: 실행 중인 대시보드 서버의 공식 Playwright PNG API 호출
     try:
@@ -782,22 +781,36 @@ def generate_report_image_bytes(week_key):
     except Exception as api_err:
         print(f"[BRIEFING] 서버 PNG API 폴백 전환: {api_err}")
 
-    # 2순위: Playwright로 대시보드 리포트 화면(#reportView article) 정밀 캡처 (로그인 창 제외, 차트 완벽 렌더링)
+    # 2순위: Playwright로 실운영 서버(또는 로컬 서버)의 리포트 화면(#reportView article) 정밀 캡처
     try:
         import asyncio
         import shutil
         from playwright.async_api import async_playwright
 
-        class SilentHandler(http.server.SimpleHTTPRequestHandler):
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, directory=str(PROJECT_ROOT / "dashboard"), **kwargs)
-            def log_message(self, format, *args):
+        # 실운영 NAS 서버가 응답하면 거기서 로드 (메모·인사이트 API 포함 100% 동일 화면!)
+        base_url = None
+        httpd = None
+        for cand_url in [f"http://127.0.0.1:{os.environ.get('PORT', '8080')}", "http://192.168.0.12:8080"]:
+            try:
+                with urllib.request.urlopen(f"{cand_url}/api/server_info", timeout=2) as r:
+                    if r.status == 200:
+                        base_url = cand_url
+                        break
+            except Exception:
                 pass
 
-        httpd = socketserver.TCPServer(("127.0.0.1", 0), SilentHandler)
-        local_port = httpd.server_address[1]
-        t = threading.Thread(target=httpd.serve_forever, daemon=True)
-        t.start()
+        if not base_url:
+            class SilentHandler(http.server.SimpleHTTPRequestHandler):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, directory=str(PROJECT_ROOT / "dashboard"), **kwargs)
+                def log_message(self, format, *args):
+                    pass
+
+            httpd = socketserver.TCPServer(("127.0.0.1", 0), SilentHandler)
+            local_port = httpd.server_address[1]
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            base_url = f"http://127.0.0.1:{local_port}"
 
         async def _capture_png():
             async with async_playwright() as p:
@@ -813,14 +826,37 @@ def generate_report_image_bytes(week_key):
 
                 page = await browser.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=2)
                 await page.emulate_media(media="screen")
-                await page.goto(f"http://127.0.0.1:{local_port}/index.html?print=true", wait_until="networkidle")
+                await page.goto(f"{base_url}/index.html?print=true", wait_until="networkidle", timeout=60000)
+
+                # window.VOC_DATA와 VOC_ENGINE이 완전히 로드될 때까지 확실히 대기
+                await page.wait_for_function("() => Boolean(window.VOC_DATA && (window.VOC_ENGINE || window.E))", timeout=30000)
                 await page.wait_for_timeout(800)
 
-                await page.evaluate(f"""() => {{
+                await page.evaluate(f"""async () => {{
+                    try {{
+                        const [catRes, memoRes] = await Promise.all([
+                            fetch('/api/cat_insights'),
+                            fetch('/api/memos')
+                        ]);
+                        if (catRes && catRes.ok) {{
+                            const catData = await catRes.json();
+                            if (catData && typeof catData === 'object') {{
+                                localStorage.setItem('voc_cat_insights_v2', JSON.stringify(catData));
+                            }}
+                        }}
+                        if (memoRes && memoRes.ok) {{
+                            const memoData = await memoRes.json();
+                            if (memoData && typeof memoData === 'object') {{
+                                localStorage.setItem('voc_memo_v1', JSON.stringify(memoData));
+                            }}
+                        }}
+                    }} catch (e) {{}}
+
                     const E = window.VOC_ENGINE || window.E;
                     const R = window.VOC_RENDER || {{}};
                     if (typeof switchView === 'function') switchView('report');
                     else if (R.switchView) R.switchView('report');
+
                     if (E) {{
                         if (E.state) E.state.mode = 'weekly';
                         const list = E.getPeriodList();
@@ -835,7 +871,15 @@ def generate_report_image_bytes(week_key):
                     else if (R.renderReport) R.renderReport();
                     else if (window.renderReport) window.renderReport();
                 }}""")
-                await page.wait_for_timeout(600)
+
+                # 리포트 요약 카드/테이블/차트가 실제 DOM에 채워질 때까지 대기
+                await page.wait_for_function("""() => {
+                    const art = document.querySelector('#reportView article');
+                    if (!art) return false;
+                    const text = art.innerText || '';
+                    return text.includes('건') && text.length > 200;
+                }""", timeout=15000)
+                await page.wait_for_timeout(800)
 
                 await page.evaluate("""() => {
                     const rSec = document.getElementById('reportRiskSection');
@@ -863,7 +907,7 @@ def generate_report_image_bytes(week_key):
                         for (let id in Chart.instances) Chart.instances[id].resize();
                     }
                 }""")
-                await page.wait_for_timeout(700)
+                await page.wait_for_timeout(1000)
 
                 article = await page.wait_for_selector("#reportView article")
                 png_bytes = await article.screenshot(type="png")
@@ -873,7 +917,8 @@ def generate_report_image_bytes(week_key):
         try:
             return asyncio.run(_capture_png())
         finally:
-            httpd.shutdown()
+            if httpd:
+                httpd.shutdown()
     except Exception as pw_err:
         print(f"[BRIEFING] Playwright PNG 캡처 예외: {pw_err}")
     return None
@@ -1034,14 +1079,14 @@ def generate_email_body_html(bdata, has_inline_img=False, excel_filename=""):
 
       <!-- 바로가기 버튼 및 접속 주소 안내 -->
       <div style="text-align: center; margin: 18px 0 10px;">
-        <a href="https://is.gd/bebesupvoc" target="_blank" style="display: inline-block; background-color: #0f766e; color: #ffffff; text-decoration: none; font-size: 13.5px; font-weight: 700; padding: 12px 30px; border-radius: 8px; box-shadow: 0 2px 6px rgba(15,118,110,0.25);">
+        <a href="http://bebesup-voc.synology.me:8080" target="_blank" style="display: inline-block; background-color: #0f766e; color: #ffffff; text-decoration: none; font-size: 13.5px; font-weight: 700; padding: 12px 30px; border-radius: 8px; box-shadow: 0 2px 6px rgba(15,118,110,0.25);">
           🌐 베베숲 VOC 대시보드 바로가기 →
         </a>
       </div>
       <div style="background-color: #f1f5f9; border-radius: 8px; padding: 12px 16px; font-size: 11px; color: #334155; line-height: 1.7; text-align: left; margin-bottom: 12px; border: 1px solid #e2e8f0;">
         <div style="font-weight: 700; color: #0f766e; margin-bottom: 3px;">📌 대시보드 접속 안내 (영구 고정 도메인)</div>
-        <div>⭐ <strong>공식 고정 주소:</strong> <a href="https://is.gd/bebesupvoc" target="_blank" style="color: #0f766e; font-weight: 700; text-decoration: underline;">https://is.gd/bebesupvoc</a></div>
-        <div>🏢 <strong>사내망 전용:</strong> <a href="http://192.168.0.12:8080" target="_blank" style="color: #0284c7; text-decoration: underline;">http://192.168.0.12:8080</a></div>
+        <div>⭐ <strong>외부 공식 고정 주소:</strong> <a href="http://bebesup-voc.synology.me:8080" target="_blank" style="color: #0f766e; font-weight: 700; text-decoration: underline;">http://bebesup-voc.synology.me:8080</a></div>
+        <div>🏢 <strong>사내망 전용 주소:</strong> <a href="http://192.168.0.12:8080" target="_blank" style="color: #0284c7; text-decoration: underline;">http://192.168.0.12:8080</a></div>
       </div>
 
     </div>
@@ -1060,8 +1105,24 @@ def send_weekly_briefing_email(to_email, week_key=None, attach_pdf=True):
     """주간 브리핑 메일 (본문: TOP 5 요약 + 리포트 화면 PNG 이미지 / 첨부: 공식 리포트 엑셀 .xlsx) 생성 및 전송"""
     print(f"[BRIEFING] 데이터 분석 시작 (주차: {week_key or '최신'})...")
     bdata = load_briefing_data(week_key)
-    w_key = bdata["cur_week"]["key"]
-    w_om = bdata["cur_week"]["week_of_month"]
+    cur_w = bdata["cur_week"]
+    w_key = cur_w["key"]
+    w_om = cur_w["week_of_month"]
+
+    # 날짜 포맷 생성: 12/03(목)~12/09(수) 및 1203-1209
+    dow_kr = ["월", "화", "수", "목", "금", "토", "일"]
+    try:
+        sd = datetime.strptime(cur_w["week_start_date"], "%Y-%m-%d")
+        ed = datetime.strptime(cur_w["week_end_date"], "%Y-%m-%d")
+        range_disp = f"{sd.strftime('%m/%d')}({dow_kr[sd.weekday()]})~{ed.strftime('%m/%d')}({dow_kr[ed.weekday()]})"
+        range_code = f"{sd.strftime('%m%d')}-{ed.strftime('%m%d')}"
+    except Exception:
+        range_disp = cur_w.get("label", w_key)
+        range_code = w_key
+
+    wom_clean = w_om.replace(" ", "_")
+    excel_filename = f"[CX팀]_VOC_분석종합리포트_{wom_clean}({range_code}).xlsx"
+    subject = f"[CX팀] 소비자 VOC_{range_disp} 현황 보고"
 
     # 1. 본문 인라인용 리포트 화면 PNG 이미지 생성 (PDF 추출 화면과 100% 동일)
     report_png_bytes = None
@@ -1075,7 +1136,6 @@ def send_weekly_briefing_email(to_email, week_key=None, attach_pdf=True):
 
     # 2. 첨부파일용 공식 리포트 엑셀(.xlsx) 생성
     excel_bytes = None
-    excel_filename = f"[CX팀]_VOC_분석종합리포트_{w_key}.xlsx"
     try:
         print("[BRIEFING] 공식 리포트 엑셀(.xlsx) 생성 중...")
         import importlib
@@ -1103,16 +1163,13 @@ def send_weekly_briefing_email(to_email, week_key=None, attach_pdf=True):
             except Exception:
                 pass
 
-        excel_bytes, period_disp = generate_report_excel.generate_report_excel_bytes(
+        excel_bytes, _ = generate_report_excel.generate_report_excel_bytes(
             w_key, memos=memos, insights=insights
         )
-        safe_name = period_disp.replace(" ", "_").replace("(", "").replace(")", "")
-        excel_filename = f"[CX팀]_VOC_분석종합리포트_{safe_name}.xlsx"
         print(f"[BRIEFING] 리포트 엑셀 생성 성공: {excel_filename} ({len(excel_bytes):,} bytes)")
     except Exception as ex_err:
         print(f"[BRIEFING] 리포트 엑셀 생성 오류: {ex_err}")
 
-    subject = f"[베베숲 CX팀] {w_om} ({w_key}) 주간 VOC 핵심 브리핑 및 종합 분석 리포트"
     html_body = generate_email_body_html(
         bdata,
         has_inline_img=(report_png_bytes is not None),
