@@ -10883,7 +10883,7 @@ function switchView(view) {
     channel: "상담/채널 상세",
     compensation: "품질보상 리스트",
     recontact: "옴니채널 재인입 분석",
-    kpi2027: "2027 KPI 종합 현황판",
+    kpi2027: "KPI 종합 현황판",
     report: "리포트 추출"
   };
   const mobileActiveTabBadge = document.getElementById("mobileActiveTabBadge");

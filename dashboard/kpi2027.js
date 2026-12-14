@@ -2,7 +2,7 @@
   "use strict";
 
   let kpiValidMode = "A"; // "A": 비전화(채팅·톡톡) 전용, "B": 전 채널 통합(전화 포함)
-  let kpiDeductPromise = true; // 확인약속 미발신 차감 여부
+  let kpiDeductPromise = true;
   let chartValidTrend = null;
   let chartAiTrend = null;
 
@@ -23,53 +23,74 @@
     return ((num / den) * 100).toFixed(digits) + "%";
   }
 
-  function getSelectedMonths(allMonths) {
+  function resolveSidebarContext(data) {
     const E = window.VOC_ENGINE;
-    if (!E || typeof E.getPeriod !== "function") {
-      const latestYear = allMonths.length ? allMonths[allMonths.length - 1].slice(0, 4) : "2026";
-      return {
-        label: latestYear + "년 전체",
-        year: latestYear,
-        months: allMonths.filter((m) => m.startsWith(latestYear)),
-      };
-    }
-    const mode = E.state ? E.state.mode : "yearly";
-    const p = E.getPeriod();
-    const key = (p && p.key) || "";
-    const yr = key.slice(0, 4) || "2026";
+    const allMonths = data.months || [];
+    const allWeeks = data.weeks || [];
+    const mode = (E && E.state && E.state.mode) || "yearly";
+    const period = (E && typeof E.getPeriod === "function" && E.getPeriod()) || {
+      key: allMonths.length ? allMonths[allMonths.length - 1].slice(0, 4) : "2026",
+      label: "전체",
+    };
+    const pKey = String(period.key || "");
+    const pLabel = period.label || pKey;
+    const yr = pKey.slice(0, 4) || "2026";
 
-    if (mode === "yearly" && /^\d{4}$/.test(key)) {
+    if (mode === "weekly") {
+      const wkShort = pKey.replace(/^\d{4}-/, "");
+      const matchedKey = allWeeks.includes(pKey) ? pKey : (allWeeks.includes(`${yr}-${wkShort}`) ? `${yr}-${wkShort}` : pKey);
+      const yrWeeks = allWeeks.filter((w) => w.startsWith(yr + "-"));
+      const idx = yrWeeks.indexOf(matchedKey);
+      const trendKeys = idx >= 0 ? yrWeeks.slice(Math.max(0, idx - 11), idx + 1) : yrWeeks.slice(-12);
       return {
-        label: key + "년 전체",
-        year: key,
-        months: allMonths.filter((m) => m.startsWith(key + "-")),
+        mode: "weekly",
+        bucketType: "week",
+        year: yr,
+        periodKey: matchedKey,
+        label: `${pLabel}${period.week_of_month ? ` (${period.week_of_month})` : ""}`,
+        keys: [matchedKey],
+        trendKeys,
       };
     }
-    if (mode === "quarterly" && /^\d{4}-Q[1-4]$/.test(key)) {
-      const q = parseInt(key.slice(-1), 10);
+
+    if (mode === "monthly" && /^\d{4}-\d{2}$/.test(pKey)) {
+      return {
+        mode: "monthly",
+        bucketType: "month",
+        year: yr,
+        periodKey: pKey,
+        label: pLabel,
+        keys: [pKey],
+        trendKeys: allMonths.filter((m) => m.startsWith(yr + "-")),
+      };
+    }
+
+    if (mode === "quarterly" && /^\d{4}-Q[1-4]$/.test(pKey)) {
+      const q = parseInt(pKey.slice(-1), 10);
       const qMonths = [1, 2, 3].map((i) => `${yr}-${String((q - 1) * 3 + i).padStart(2, "0")}`);
       return {
-        label: `${yr}년 ${q}분기`,
+        mode: "quarterly",
+        bucketType: "month",
         year: yr,
-        months: allMonths.filter((m) => qMonths.includes(m)),
+        periodKey: pKey,
+        label: pLabel,
+        keys: allMonths.filter((m) => qMonths.includes(m)),
+        trendKeys: allMonths.filter((m) => m.startsWith(yr + "-")),
       };
     }
-    if (mode === "monthly" && /^\d{4}-\d{2}$/.test(key)) {
-      return {
-        label: `${yr}년 ${parseInt(key.slice(5, 7), 10)}월`,
-        year: yr,
-        months: allMonths.filter((m) => m === key),
-      };
-    }
-    // Weekly mode -> show full year of that week so KPI monthly metrics remain meaningful
+
     return {
-      label: `${yr}년 누적 (주간 선택 기준)`,
+      mode: "yearly",
+      bucketType: "month",
       year: yr,
-      months: allMonths.filter((m) => m.startsWith(yr + "-")),
+      periodKey: yr,
+      label: pLabel || `${yr}년 전체`,
+      keys: allMonths.filter((m) => m.startsWith(yr + "-")),
+      trendKeys: allMonths.filter((m) => m.startsWith(yr + "-")),
     };
   }
 
-  function aggregateCsat(csatByMonth, months) {
+  function aggregateCsat(bucketMap, keys) {
     const acc = {
       resp: 0, sat45: 0, score_sum: 0,
       simple_resp: 0, simple_sat45: 0, simple_sum: 0,
@@ -77,8 +98,8 @@
       agent_handled: 0, chat_agent: 0,
       scores: { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 },
     };
-    for (const m of months) {
-      const d = csatByMonth[m];
+    for (const k of keys) {
+      const d = bucketMap && bucketMap[k];
       if (!d) continue;
       acc.resp += d.resp || 0;
       acc.sat45 += d.sat45 || 0;
@@ -92,8 +113,8 @@
       acc.agent_handled += d.agent_handled || 0;
       acc.chat_agent += d.chat_agent || 0;
       if (d.scores) {
-        for (const k of ["1", "2", "3", "4", "5"]) {
-          acc.scores[k] += d.scores[k] || 0;
+        for (const s of ["1", "2", "3", "4", "5"]) {
+          acc.scores[s] += d.scores[s] || 0;
         }
       }
     }
@@ -105,18 +126,18 @@
     return acc;
   }
 
-  function aggregateValid(validByMonth, months) {
+  function aggregateValid(bucketMap, keys) {
     const acc = {
       np_tot: 0, np_ok8: 0, np_ok24: 0, np_over24: 0, np_no_ans: 0,
       np_ok2: 0, np_close8: 0, np_snooze: 0,
       chat_tot: 0, chat_ok8: 0, naver_tot: 0, naver_ok8: 0,
       ph_tot: 0, ph_ok8: 0, promise_fail: 0,
     };
-    for (const m of months) {
-      const d = validByMonth[m];
+    for (const k of keys) {
+      const d = bucketMap && bucketMap[k];
       if (!d) continue;
-      for (const k of Object.keys(acc)) {
-        acc[k] += d[k] || 0;
+      for (const f of Object.keys(acc)) {
+        acc[f] += d[f] || 0;
       }
     }
     const pf = kpiDeductPromise ? acc.promise_fail : 0;
@@ -136,17 +157,17 @@
     return acc;
   }
 
-  function aggregateAi(aiByMonth, months) {
+  function aggregateAi(bucketMap, keys) {
     const acc = {
       ai_inflow: 0, ai_completed: 0, ai_transferred: 0,
       chat_in: 0, chat_cmp: 0, naver_in: 0, naver_cmp: 0,
       cx_eval: 0, cx_pass4: 0, cx_low3: 0, cx_sum: 0,
     };
-    for (const m of months) {
-      const d = aiByMonth[m];
+    for (const k of keys) {
+      const d = bucketMap && bucketMap[k];
       if (!d) continue;
-      for (const k of Object.keys(acc)) {
-        acc[k] += d[k] || 0;
+      for (const f of Object.keys(acc)) {
+        acc[f] += d[f] || 0;
       }
     }
     acc.self_rate = acc.ai_inflow ? +((acc.ai_completed / acc.ai_inflow) * 100).toFixed(1) : null;
@@ -157,13 +178,15 @@
     return acc;
   }
 
-  function aggregateRecontact(months) {
+  function aggregateRecontact(ctx) {
     const rc = window.VOC_DATA && window.VOC_DATA.RECONTACT_ANALYTICS;
-    const byMonth = rc && rc.windows && rc.windows["7d"] && rc.windows["7d"].by_month;
+    const win = rc && rc.windows && rc.windows["7d"];
+    const bucketMap = win && (ctx.bucketType === "week" ? win.by_week : win.by_month);
     const acc = { denom: 0, real: 0, claim: 0, simple: 0, promise_no_ob: 0, missed: 0, bot: 0 };
-    if (!byMonth) return acc;
-    for (const m of months) {
-      const d = byMonth[m];
+    if (!bucketMap) return acc;
+    for (const k of ctx.keys) {
+      const wkShort = k.replace(/^\d{4}-/, "");
+      const d = bucketMap[k] || (ctx.bucketType === "week" ? bucketMap[wkShort] : null);
       if (!d) continue;
       acc.denom += d.customer_identifiable || d.customer_total || 0;
       acc.real += d.real_recontact || 0;
@@ -180,7 +203,7 @@
 
   function statusBadge(ok, warnText) {
     if (ok === null) {
-      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-zinc-100 text-zinc-600">${esc(warnText || "기준선 측정")}</span>`;
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-zinc-100 text-zinc-600">${esc(warnText || "데이터 없음")}</span>`;
     }
     if (ok) {
       return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">✓ 목표 달성</span>`;
@@ -194,27 +217,35 @@
 
     const data = window.VOC_DATA && window.VOC_DATA.KPI_2027;
     if (!data || !data.months) {
-      root.innerHTML = `<div class="p-8 text-center text-zinc-500 text-sm">2027 KPI 데이터가 아직 생성되지 않았습니다. 데이터 동기화를 실행해 주세요.</div>`;
+      root.innerHTML = `<div class="p-8 text-center text-zinc-500 text-sm">KPI 종합 현황판 데이터가 아직 생성되지 않았습니다. 데이터 동기화를 실행해 주세요.</div>`;
       return;
     }
 
     const targets = data.targets || {};
-    const sel = getSelectedMonths(data.months);
-    const months = sel.months;
-    const yearMonths = data.months.filter((m) => m.startsWith(sel.year + "-"));
+    const ctx = resolveSidebarContext(data);
+    const isWeek = ctx.bucketType === "week";
 
-    const csat = aggregateCsat(data.csat.by_month || {}, months);
-    const valid = aggregateValid(data.valid_answer.by_month || {}, months);
-    const ai = aggregateAi(data.ai.by_month || {}, months);
-    const rc = aggregateRecontact(months);
+    const csatMap = isWeek ? (data.csat.by_week || {}) : (data.csat.by_month || {});
+    const validMap = isWeek ? (data.valid_answer.by_week || {}) : (data.valid_answer.by_month || {});
+    const aiMap = isWeek ? (data.ai.by_week || {}) : (data.ai.by_month || {});
+
+    const csat = aggregateCsat(csatMap, ctx.keys);
+    const valid = aggregateValid(validMap, ctx.keys);
+    const ai = aggregateAi(aiMap, ctx.keys);
+    const rc = aggregateRecontact(ctx);
 
     const csatOk = csat.sat_rate !== null ? csat.sat_rate >= (targets.csat_rate || 85) : null;
     const validOk = valid.activeRate !== null ? valid.activeRate >= (targets.valid_answer_rate || 95) : null;
     const rcOk = rc.real_rate !== null ? rc.real_rate <= (targets.recontact_rate || 1.5) : null;
     const aiOk = ai.self_rate !== null ? ai.self_rate >= (targets.ai_self_rate || 45) : null;
 
-    const topTransferTags = (data.ai.transfer_top_tags && data.ai.transfer_top_tags[sel.year]) || [];
-    const lowItems = (data.csat.low_items || []).filter((it) => !sel.year || (it.ym || "").startsWith(sel.year));
+    const topTransferTags = (data.ai.transfer_top_tags && data.ai.transfer_top_tags[ctx.year]) || [];
+    const lowItems = (data.csat.low_items || []).filter((it) => {
+      if (isWeek) return ctx.keys.includes(it.week);
+      return ctx.keys.includes(it.ym);
+    });
+
+    const trendUnitLabel = isWeek ? "최근 12주 추이" : `${ctx.year}년 월별 추이`;
 
     root.innerHTML = `
       <div class="space-y-6 pb-10">
@@ -223,10 +254,10 @@
           <div>
             <div class="flex items-center gap-2">
               <span class="text-xl">🎯</span>
-              <h2 class="text-lg font-bold text-zinc-900">2027 CX팀 KPI 종합 현황판</h2>
-              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200">${esc(sel.label)}</span>
+              <h2 class="text-lg font-bold text-zinc-900">CX팀 KPI 종합 현황판</h2>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200">${esc(ctx.label)}</span>
             </div>
-            <p class="text-xs text-zinc-500 mt-1">베베숲 CX팀 5대 공식 KPI (가중치 100%) 실측 현황과 2027년 목표 달성 여부를 한눈에 점검·고도화합니다.</p>
+            <p class="text-xs text-zinc-500 mt-1">좌측 기간 필터(주간·월간·분기·연간)에 따라 CX팀 5대 KPI 실측 현황과 목표 달성 여부를 실시간으로 확인합니다.</p>
           </div>
           <div class="flex items-center gap-2 text-xs">
             <span class="px-2.5 py-1 rounded-lg bg-zinc-100 text-zinc-700 font-medium">가중치 합계: <b>100%</b> (30·20·20·20·10)</span>
@@ -240,7 +271,7 @@
             <div>
               <div class="flex items-center justify-between gap-2">
                 <span class="text-xs font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">KPI 1 · 가중치 30%</span>
-                ${statusBadge(csatOk, "1Q 기준선 확정")}
+                ${statusBadge(csatOk, "응답 없음")}
               </div>
               <div class="text-sm font-bold text-zinc-900 mt-2">⭐ 상담 후 고객만족도 CSAT</div>
               <div class="mt-2 flex items-baseline gap-2">
@@ -333,7 +364,7 @@
         <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 class="text-base font-bold text-zinc-900">⚡ [KPI 2] 24시간(1영업일) 내 최초 유효 답변율</h3>
+              <h3 class="text-base font-bold text-zinc-900">⚡ [KPI 2] 24시간(1영업일) 내 최초 유효 답변율 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
               <p class="text-xs text-zinc-500 mt-0.5">영업시간(<code>InOperation</code>) 기준 · 주말/공휴일 자동 제외 · 종료(Closed) 및 프로세스 안내 보류(Snoozed) 기준</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -391,7 +422,7 @@
           <div class="lg:col-span-7 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 class="text-base font-bold text-zinc-900">🤖 [KPI 5] AI(ALF) 자체 처리율 & 답변 품질 추이</h3>
+                <h3 class="text-base font-bold text-zinc-900">🤖 [KPI 5] AI(ALF) 자체 처리율 & 답변 품질 추이 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
                 <p class="text-xs text-zinc-500 mt-0.5">목표: <b>AI 답변 품질 통과율(alfCxScore 4+) 85%+</b> · <b>자체 처리율 45%+</b></p>
               </div>
             </div>
@@ -419,7 +450,7 @@
 
           <div class="lg:col-span-5 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-3">
             <div>
-              <h3 class="text-base font-bold text-zinc-900">📌 AI → 상담사 이관 TOP 유형 (${esc(sel.year)}년)</h3>
+              <h3 class="text-base font-bold text-zinc-900">📌 AI → 상담사 이관 TOP 유형 (${esc(ctx.year)}년 누적)</h3>
               <p class="text-xs text-zinc-500 mt-0.5">지식베이스·콘텐츠 개선 최우선 타겟</p>
             </div>
             <div class="overflow-y-auto max-h-72">
@@ -457,11 +488,11 @@
         <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 class="text-base font-bold text-zinc-900">⭐ [KPI 1] 상담 후 고객만족도 (CSAT) 상세</h3>
+              <h3 class="text-base font-bold text-zinc-900">⭐ [KPI 1] 상담 후 고객만족도 (CSAT) 상세 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(ctx.label)})</span></h3>
               <p class="text-xs text-zinc-500 mt-0.5">목표: <b>만족률 85% / 평균 4.3점+</b> (1Q 기준선 측정 확정 · 월 유효 표본 100건+ 목표)</p>
             </div>
             <div class="text-xs text-zinc-500">
-              전체 응답률: <b>${csat.resp_rate !== null ? csat.resp_rate + "%" : "-"}</b> (${fmtNum(csat.resp)} / ${fmtNum(csat.agent_handled)}건)
+              기간 응답률: <b>${csat.resp_rate !== null ? csat.resp_rate + "%" : "-"}</b> (${fmtNum(csat.resp)} / ${fmtNum(csat.agent_handled)}건)
             </div>
           </div>
 
@@ -500,7 +531,7 @@
             </div>
 
             <div class="lg:col-span-7">
-              <div class="text-xs font-semibold text-zinc-700 mb-2">🚨 최근 저점(1~3점) 접수 내역 (${esc(sel.year)}년)</div>
+              <div class="text-xs font-semibold text-zinc-700 mb-2">🚨 선택 기간 저점(1~3점) 접수 내역</div>
               <div class="overflow-y-auto max-h-56 border border-zinc-200/70 rounded-xl">
                 <table class="w-full text-xs">
                   <thead class="bg-zinc-50 text-zinc-500 border-b border-zinc-200 sticky top-0">
@@ -528,7 +559,7 @@
                           </tr>`
                             )
                             .join("")
-                        : `<tr><td colspan="5" class="py-6 text-center text-zinc-400">해당 기간 저점(1~3점) 내역이 없습니다.</td></tr>`
+                        : `<tr><td colspan="5" class="py-6 text-center text-zinc-400">선택 기간 저점(1~3점) 내역이 없습니다.</td></tr>`
                     }
                   </tbody>
                 </table>
@@ -539,7 +570,6 @@
       </div>
     `;
 
-    // Bind interactive controls
     const btnA = document.getElementById("kpiValidBtnA");
     const btnB = document.getElementById("kpiValidBtnB");
     const chkP = document.getElementById("kpiDeductPromiseChk");
@@ -547,28 +577,24 @@
     if (btnB) btnB.addEventListener("click", () => { kpiValidMode = "B"; renderKpi2027(); });
     if (chkP) chkP.addEventListener("change", (e) => { kpiDeductPromise = !!e.target.checked; renderKpi2027(); });
 
-    // Render Chart 1: Monthly Valid Answer Rate
-    renderValidChart(data.valid_answer.by_month || {}, yearMonths);
-    // Render Chart 2: Monthly AI Self-Resolution & Quality Pass Rate
-    renderAiChart(data.ai.by_month || {}, yearMonths);
+    renderValidChart(validMap, ctx.trendKeys, isWeek);
+    renderAiChart(aiMap, ctx.trendKeys, isWeek);
   }
 
-  function renderValidChart(validByMonth, yearMonths) {
+  function renderValidChart(validMap, trendKeys, isWeek) {
     const canvas = document.getElementById("kpiValidTrendChart");
     if (!canvas || typeof Chart === "undefined") return;
     if (chartValidTrend) { chartValidTrend.destroy(); chartValidTrend = null; }
 
-    const labels = yearMonths.map((m) => m.slice(5) + "월");
+    const labels = trendKeys.map((k) => (isWeek ? k.replace(/^\d{4}-/, "") : k.slice(5) + "월"));
     const seriesA = [];
     const seriesB = [];
     const targetLine = [];
 
-    for (const m of yearMonths) {
-      const d = validByMonth[m];
+    for (const k of trendKeys) {
+      const d = validMap[k];
       if (!d) {
-        seriesA.push(null);
-        seriesB.push(null);
-        targetLine.push(95);
+        seriesA.push(null); seriesB.push(null); targetLine.push(95);
         continue;
       }
       const pf = kpiDeductPromise ? (d.promise_fail || 0) : 0;
@@ -606,7 +632,7 @@
             pointRadius: 3.5,
           },
           {
-            label: "2027 목표 (95%)",
+            label: "목표 (95%)",
             data: targetLine,
             borderColor: "#ef4444",
             borderDash: [5, 5],
@@ -628,18 +654,18 @@
     });
   }
 
-  function renderAiChart(aiByMonth, yearMonths) {
+  function renderAiChart(aiMap, trendKeys, isWeek) {
     const canvas = document.getElementById("kpiAiTrendChart");
     if (!canvas || typeof Chart === "undefined") return;
     if (chartAiTrend) { chartAiTrend.destroy(); chartAiTrend = null; }
 
-    const labels = yearMonths.map((m) => m.slice(5) + "월");
+    const labels = trendKeys.map((k) => (isWeek ? k.replace(/^\d{4}-/, "") : k.slice(5) + "월"));
     const selfRates = [];
     const naverRates = [];
     const cxPassRates = [];
 
-    for (const m of yearMonths) {
-      const d = aiByMonth[m];
+    for (const k of trendKeys) {
+      const d = aiMap[k];
       if (!d) {
         selfRates.push(null); naverRates.push(null); cxPassRates.push(null);
         continue;
