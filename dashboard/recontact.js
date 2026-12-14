@@ -125,19 +125,24 @@
     const period = (E && typeof E.getPeriod === "function" && E.getPeriod()) || { key: "2026", label: "2026년 전체" };
     const pKey = String(period.key || "2026");
     const pLabel = period.label || pKey;
+    const yr = pKey.slice(0, 4);
+    const isSupportedYear = /^\d{4}$/.test(yr) && Number(yr) >= 2026;
 
     if (mode === "weekly") {
+      // pKey는 '2026-W49' 형식 (신규 YYYY-Wxx 키 우선, 구버전 W49 폴백)
       const wkShort = pKey.replace(/^\d{4}-/, "");
-      const is2026 = pKey.startsWith("2026");
-      const bucket = (is2026 && winData.by_week && winData.by_week[wkShort]) || finalizeBucket(makeEmptyBucket());
+      const bucket =
+        (isSupportedYear && winData.by_week && (winData.by_week[pKey] || winData.by_week[wkShort])) ||
+        finalizeBucket(makeEmptyBucket());
       return {
         mode,
+        year: yr,
         periodKey: pKey,
-        wkShort,
+        wkKey: (winData.by_week && winData.by_week[pKey]) ? pKey : wkShort,
         periodLabel: `${pLabel} (${period.week_of_month || wkShort})`,
         bucket,
-        matchCase: (c) => is2026 && c.week === wkShort,
-        isOutOfRange: !is2026,
+        matchCase: (c) => isSupportedYear && (c.week === pKey || (c.year === yr && c.week === wkShort)),
+        isOutOfRange: !isSupportedYear,
       };
     }
 
@@ -145,42 +150,47 @@
       const bucket = (winData.by_month && winData.by_month[pKey]) || finalizeBucket(makeEmptyBucket());
       return {
         mode,
+        year: yr,
         periodKey: pKey,
-        wkShort: "",
+        wkKey: "",
         periodLabel: pLabel,
         bucket,
         matchCase: (c) => c.month === pKey,
-        isOutOfRange: !pKey.startsWith("2026"),
+        isOutOfRange: !isSupportedYear,
       };
     }
 
     if (mode === "quarterly") {
       const qMonths = getQuarterMonths(pKey);
-      const is2026 = pKey.startsWith("2026");
-      const bucket = is2026
+      const bucket = isSupportedYear
         ? sumBuckets(qMonths.map((mk) => winData.by_month && winData.by_month[mk]))
         : finalizeBucket(makeEmptyBucket());
       return {
         mode,
+        year: yr,
         periodKey: pKey,
-        wkShort: "",
+        wkKey: "",
         qMonths,
         periodLabel: pLabel,
         bucket,
-        matchCase: (c) => is2026 && qMonths.includes(c.month),
-        isOutOfRange: !is2026,
+        matchCase: (c) => isSupportedYear && qMonths.includes(c.month),
+        isOutOfRange: !isSupportedYear,
       };
     }
 
-    const is2026 = pKey === "2026";
+    // yearly (2026, 2027, ... 동적 지원)
+    const bucket = isSupportedYear
+      ? (winData.by_year && winData.by_year[yr]) || (yr === "2026" ? winData.summary : finalizeBucket(makeEmptyBucket()))
+      : finalizeBucket(makeEmptyBucket());
     return {
       mode: "yearly",
+      year: yr,
       periodKey: pKey,
-      wkShort: "",
+      wkKey: "",
       periodLabel: pLabel,
-      bucket: is2026 ? winData.summary : finalizeBucket(makeEmptyBucket()),
-      matchCase: () => is2026,
-      isOutOfRange: !is2026,
+      bucket,
+      matchCase: (c) => isSupportedYear && (!c.year || c.year === yr || (c.month || "").startsWith(yr)),
+      isOutOfRange: !isSupportedYear,
     };
   }
 
@@ -188,7 +198,7 @@
     const chOrder = ["전화", "채팅", "네이버톡톡"];
     if (ctx.isOutOfRange) return {};
     if (ctx.mode === "weekly") {
-      return (winData.by_week_channel && winData.by_week_channel[ctx.wkShort]) || {};
+      return (winData.by_week_channel && winData.by_week_channel[ctx.wkKey]) || {};
     }
     if (ctx.mode === "monthly") {
       return (winData.by_month_channel && winData.by_month_channel[ctx.periodKey]) || {};
@@ -201,13 +211,13 @@
       });
       return out;
     }
-    return winData.by_channel || {};
+    return (winData.by_year_channel && winData.by_year_channel[ctx.year]) || winData.by_channel || {};
   }
 
   function getPeriodPartners(winData, ctx) {
     if (ctx.isOutOfRange) return [];
     if (ctx.mode === "weekly") {
-      return (winData.partners_by_week && winData.partners_by_week[ctx.wkShort]) || [];
+      return (winData.partners_by_week && winData.partners_by_week[ctx.wkKey]) || [];
     }
     if (ctx.mode === "monthly") {
       return (winData.partners_by_month && winData.partners_by_month[ctx.periodKey]) || [];
@@ -224,7 +234,7 @@
         .sort((a, b) => b.count - a.count)
         .slice(0, 12);
     }
-    return winData.top_partners || [];
+    return (winData.partners_by_year && winData.partners_by_year[ctx.year]) || winData.top_partners || [];
   }
 
   function getPeriodRealAgg(winData, ctx) {
@@ -398,14 +408,28 @@
               </p>
             </div>
 
-            <div class="inline-flex rounded-xl bg-zinc-100 p-1 border border-black/5 shrink-0">
-              <button id="rcWin7d" class="px-3 py-1.5 rounded-lg text-xs font-bold transition ${rcWindowKey === "7d" ? "bg-teal-700 text-white shadow-sm" : "text-zinc-600 hover:text-zinc-900"}">
-                7일 이내 (공식 KPI)
+            <div class="flex items-center gap-2 shrink-0 flex-wrap">
+              <button type="button" id="rcRuleToggleBtn" class="px-2.5 py-1.5 rounded-xl border border-black/10 bg-zinc-50 hover:bg-zinc-100 text-[11px] font-semibold text-zinc-600 transition">
+                ⓘ KPI 산출 기준
               </button>
-              <button id="rcWin3d" class="px-3 py-1.5 rounded-lg text-xs font-bold transition ${rcWindowKey === "3d" ? "bg-teal-700 text-white shadow-sm" : "text-zinc-600 hover:text-zinc-900"}">
-                3일(72h) 이내
-              </button>
+              <div class="inline-flex rounded-xl bg-zinc-100 p-1 border border-black/5">
+                <button id="rcWin7d" class="px-3 py-1.5 rounded-lg text-xs font-bold transition ${rcWindowKey === "7d" ? "bg-teal-700 text-white shadow-sm" : "text-zinc-600 hover:text-zinc-900"}">
+                  7일 이내 (공식 KPI)
+                </button>
+                <button id="rcWin3d" class="px-3 py-1.5 rounded-lg text-xs font-bold transition ${rcWindowKey === "3d" ? "bg-teal-700 text-white shadow-sm" : "text-zinc-600 hover:text-zinc-900"}">
+                  3일(72h) 이내
+                </button>
+              </div>
             </div>
+          </div>
+
+          <!-- KPI 산출 기준 안내 패널 (접이식) -->
+          <div id="rcRulePanel" hidden class="mt-3 rounded-xl bg-zinc-50 border border-black/10 p-3.5 text-[11px] text-zinc-600 space-y-1.5 leading-relaxed">
+            <div class="font-bold text-zinc-800">📌 베베숲 CX팀 공식 「동일 사유 7일 내 재인입율」 산출 기준</div>
+            <div>1. <strong>대상</strong>: 전화·채팅·네이버톡톡 전 채널 통합 (동일 고객 <code>userId</code> / 발신번호 기준). 제휴사·택배·업체는 모수 제외 후 건수만 별도 표기.</div>
+            <div>2. <strong>실질 재인입 (핵심 KPI)</strong>: 상담 응대 완료 후 동일 사유로 7일 내 재문의한 건 → <strong>🔴 클레임 재인입</strong>(하나라도 클레임 태그) / <strong>🔵 단순 문의 재인입</strong>(둘 다 단순 태그).</div>
+            <div>3. <strong>정상 진행 제외 (3원칙)</strong>: ① 당사 발신 부재 회신(OUTBOUND 포함) · ② 회수/시일/시간양해·사진/자료/폼 요청·전화주문/입금 · ③ 별개 주제 신규문의 및 30분 내 부재 연타 병합.</div>
+            <div class="text-zinc-400">※ 공식 주간 KPI 확정 보고는 매주 채널톡 원본 엑셀 업로드 완료 후 기준을 권장합니다.</div>
           </div>
 
           <!-- 고객 체감 전체 재인입율 (North Star) & 4분할 시각화 바 -->
@@ -617,12 +641,15 @@
     // 이벤트 바인딩
     const btn7 = document.getElementById("rcWin7d");
     const btn3 = document.getElementById("rcWin3d");
+    const btnRule = document.getElementById("rcRuleToggleBtn");
+    const rulePanel = document.getElementById("rcRulePanel");
     const selC = document.getElementById("rcCatSel");
     const chkCb = document.getElementById("rcCbOnlyChk");
     const selCh = document.getElementById("rcChSel");
     const selAg = document.getElementById("rcAgentSel");
     const inpS = document.getElementById("rcSearchInp");
 
+    if (btnRule && rulePanel) btnRule.addEventListener("click", () => { rulePanel.hidden = !rulePanel.hidden; });
     if (btn7) btn7.addEventListener("click", () => { rcWindowKey = "7d"; renderRecontact(); });
     if (btn3) btn3.addEventListener("click", () => { rcWindowKey = "3d"; renderRecontact(); });
     if (selC) selC.addEventListener("change", (e) => { rcCatFilter = e.target.value; renderRecontact(); });
@@ -670,12 +697,8 @@
       let activeIdx = -1;
 
       if (ctx.mode === "weekly") {
-        const allWeeks = Object.keys(winData.by_week || {}).sort((a, b) => {
-          const na = parseInt(a.replace(/\D/g, ""), 10) || 0;
-          const nb = parseInt(b.replace(/\D/g, ""), 10) || 0;
-          return na - nb;
-        });
-        const selIdx = allWeeks.indexOf(ctx.wkShort);
+        const allWeeks = Object.keys(winData.by_week || {}).sort();
+        const selIdx = allWeeks.indexOf(ctx.wkKey);
         let sliceWeeks = allWeeks.slice(-12);
         if (selIdx !== -1 && selIdx < allWeeks.length - 12) {
           const start = Math.max(0, selIdx - 5);
@@ -683,14 +706,17 @@
         }
         labels = sliceWeeks;
         buckets = sliceWeeks.map((w) => winData.by_week[w]);
-        activeIdx = sliceWeeks.indexOf(ctx.wkShort);
+        activeIdx = sliceWeeks.indexOf(ctx.wkKey);
       } else if (ctx.mode === "quarterly") {
-        const qList = ["2026-Q1", "2026-Q2", "2026-Q3", "2026-Q4"];
+        const qYr = ctx.year || "2026";
+        const qList = [`${qYr}-Q1`, `${qYr}-Q2`, `${qYr}-Q3`, `${qYr}-Q4`];
         labels = qList;
         buckets = qList.map((qk) => sumBuckets(getQuarterMonths(qk).map((m) => winData.by_month && winData.by_month[m])));
         activeIdx = qList.indexOf(ctx.periodKey);
       } else {
-        const months = Object.keys(winData.by_month || {}).sort();
+        const months = Object.keys(winData.by_month || {})
+          .filter((m) => !ctx.year || m.startsWith(ctx.year))
+          .sort();
         labels = months;
         buckets = months.map((m) => winData.by_month[m]);
         activeIdx = ctx.mode === "monthly" ? months.indexOf(ctx.periodKey) : -1;

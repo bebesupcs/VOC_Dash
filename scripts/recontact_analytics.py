@@ -138,6 +138,18 @@ def _mask_name(name):
     return s
 
 
+def _topic_family(ev):
+    """동일 사유 여부 판정을 위한 주제군(배송/제품/구매·이벤트/기타) 정규화"""
+    t = f"{ev.get('tag_a', '')} {ev.get('tag_b', '')} {ev.get('tag_c', '')} {ev.get('tags', '')}"
+    if any(k in t for k in ("배송", "파손", "반송", "미수취", "부분수령", "주문자", "주문정보", "오배송", "누락", "지연")):
+        return "delivery"
+    if any(k in t for k in ("물티슈", "패밀리", "스킨케어", "헬로", "홈", "제품", "이취", "이물", "보푸라기", "원단", "피부", "발진", "제조일", "성분", "포장", "용액", "캡")):
+        return "product"
+    if any(k in t for k in ("이벤트", "행사", "마음박스", "세팅오류", "휴먼에러", "구매", "취소", "교환", "반품", "입고", "대량", "특판")):
+        return "order_event"
+    return "other"
+
+
 def _classify_pair(prev, curr, diff_hours=0.0, has_recent_missed_outbound=False):
     """
     Returns (category, exclude_reason, is_callback_promise)
@@ -175,6 +187,7 @@ def _classify_pair(prev, curr, diff_hours=0.0, has_recent_missed_outbound=False)
         "챗봇전환" in prev_tags_n
         or any(k in prev_n for k in BOT_IVR_PREV_KW)
         or "분리출고음성안내" in curr_n
+        or curr_issue_n in ("유선상담완료", "유선안내완료", "유선상담진행")
         or (diff_hours <= 0.5 and ("유선재인입" in curr_n or prev_n == "상담종료"))
     ):
         return "bot_ivr_handoff", "", False
@@ -207,9 +220,20 @@ def _classify_pair(prev, curr, diff_hours=0.0, has_recent_missed_outbound=False)
     if not is_cb_promise and any(k in prev_n for k in WAIT_SCHEDULE_KW):
         return "excluded_normal", "일정·시간 양해 안내", False
 
-    # 7. ★ 핵심 실질 재인입: 하나라도 클레임이면 클레임, 둘 다 단순이면 단순!
+    # 7. ★ 핵심 실질 재인입 ('동일 사유' 기준): 하나라도 클레임이면 클레임, 둘 다 단순이면 단순!
     either_claim = _is_claim_event(prev) or _is_claim_event(curr)
     if either_claim:
+        # 한쪽만 클레임이고 curr가 재통화/콜백약속도 아니며 주제군(배송/제품/구매·이벤트)이 완전히 다르면 별개 신규문의로 제외
+        if (
+            not is_cb_promise
+            and "재통화" not in curr_tags_n
+            and "재통화" not in prev_tags_n
+            and not (_is_claim_event(prev) and _is_claim_event(curr))
+        ):
+            pf = _topic_family(prev)
+            cf = _topic_family(curr)
+            if pf != "other" and cf != "other" and pf != cf:
+                return "excluded_normal", "별개 주제 신규문의", False
         return "real_claim", "", is_cb_promise
 
     # 8. 둘 다 단순일 때, 중분류(tag_b)가 전혀 다르고 재통화/콜백약속도 아니면 별개 주제 신규문의로 제외
@@ -364,16 +388,17 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         is_phone_uc = mn_low in ("phonenumber", "phone_number", "phone") or mt_low in ("phonenumber", "phone_number", "phone")
         src_file = str(r[23] or "")
 
-        # ★ API 동기화 direction='INBOUND' 오적재 보정:
-        # 1) 전화 건인데 standard_meet에 발신(is_inbound=0)만 있고 수신이 없는 경우 -> OUTBOUND로 재분류
+        # ★ API 동기화 direction='INBOUND' 오적재 보정 (반드시 API 소스에 한정! 엑셀 원본 direction은 신뢰):
+        # 1) API 전화 건인데 standard_meet에 발신(is_inbound=0)만 있고 수신이 없는 경우 -> OUTBOUND로 재분류
         # 2) standard_meet 미적재 API 전화 건 중 메모가 명백한 당사 발신('안내차연락' 등)인 경우 -> OUTBOUND로 재분류
         is_reclassified_outbound = False
-        if is_phone_uc and uc_id in outbound_only_uc_ids:
-            is_reclassified_outbound = True
-        elif is_phone_uc and src_file.startswith("API:") and uc_id not in meet_by_uc:
-            desc_n = _norm(f"{r[18] or ''} {r[19] or ''} {r[11] or ''}")
-            if any(k in desc_n for k in API_OUTBOUND_TEXT_KW):
+        if is_phone_uc and src_file.startswith("API:"):
+            if uc_id in outbound_only_uc_ids:
                 is_reclassified_outbound = True
+            elif uc_id not in meet_by_uc:
+                desc_n = _norm(f"{r[18] or ''} {r[19] or ''} {r[11] or ''}")
+                if any(k in desc_n for k in API_OUTBOUND_TEXT_KW):
+                    is_reclassified_outbound = True
 
         if is_reclassified_outbound:
             t_n = _norm(f"{r[3] or ''} {r[11] or ''}")
@@ -403,12 +428,18 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         aid = str(r[22] or "").strip()
         agent_name = manager_map.get(aid, "") or ("AI(ALF)" if (r[10] or "").upper() == "AI" else ("미배정" if not aid else aid))
 
+        m_str = r[12] or dt.strftime("%Y-%m")
+        yr_str = m_str[:4]
+        wk_raw = (r[13] or "").strip()
+        wk_full = f"{yr_str}-{wk_raw}" if (wk_raw and not wk_raw.startswith("20")) else wk_raw
+
         raw_events.append({
             "id": uc_id,
             "dt": dt,
             "dt_str": dt.strftime("%Y-%m-%d %H:%M"),
-            "month": r[12] or dt.strftime("%Y-%m"),
-            "week": r[13] or "",
+            "year": yr_str,
+            "month": m_str,
+            "week": wk_full,
             "week_start": r[14] or "",
             "user_id": uid,
             "from_number": from_num,
@@ -440,12 +471,17 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             if not dt:
                 continue
             from_num = m["from_number"]
+            m_str = m["month"] or dt.strftime("%Y-%m")
+            yr_str = m_str[:4]
+            wk_raw = (m["week"] or "").strip()
+            wk_full = f"{yr_str}-{wk_raw}" if (wk_raw and not wk_raw.startswith("20")) else wk_raw
             raw_events.append({
                 "id": m["meet_key"],
                 "dt": dt,
                 "dt_str": dt.strftime("%Y-%m-%d %H:%M"),
-                "month": m["month"] or dt.strftime("%Y-%m"),
-                "week": m["week"] or "",
+                "year": yr_str,
+                "month": m_str,
+                "week": wk_full,
                 "week_start": m["week_start_date"] or "",
                 "user_id": phone_to_uid.get(from_num, ""),
                 "from_number": from_num,
@@ -523,15 +559,18 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             }
 
         overall = empty_bucket()
+        by_year = defaultdict(empty_bucket)
         by_month = defaultdict(empty_bucket)
         by_week = defaultdict(empty_bucket)
         by_channel = defaultdict(empty_bucket)
+        by_year_channel = defaultdict(lambda: defaultdict(empty_bucket))
         by_month_channel = defaultdict(lambda: defaultdict(empty_bucket))
         by_week_channel = defaultdict(lambda: defaultdict(empty_bucket))
 
         transitions_real = Counter()
         top_tags_real = Counter()
         partner_names = Counter()
+        partners_by_year = defaultdict(Counter)
         partners_by_month = defaultdict(Counter)
         partners_by_week = defaultdict(Counter)
         exclude_reasons = Counter()
@@ -539,10 +578,11 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
 
         # 전체 모수 집계
         for ev in raw_events:
+            y = ev["year"]
             m = ev["month"]
             w = ev["week"]
             ch = ev["channel"]
-            targets = [overall, by_month[m], by_channel[ch], by_month_channel[m][ch]]
+            targets = [overall, by_year[y], by_month[m], by_channel[ch], by_year_channel[y][ch], by_month_channel[m][ch]]
             if w:
                 targets.append(by_week[w])
                 targets.append(by_week_channel[w][ch])
@@ -568,10 +608,11 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                     continue
 
                 diff_hours = diff.total_seconds() / 3600.0
+                y = curr["year"]
                 m = curr["month"]
                 w = curr["week"]
                 ch = curr["channel"]
-                targets = [overall, by_month[m], by_channel[ch], by_month_channel[m][ch]]
+                targets = [overall, by_year[y], by_month[m], by_channel[ch], by_year_channel[y][ch], by_month_channel[m][ch]]
                 if w:
                     targets.append(by_week[w])
                     targets.append(by_week_channel[w][ch])
@@ -581,6 +622,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
                         b["partner_recontact"] += 1
                     p_name = curr["name"] or curr["from_number"] or "기타제휴사"
                     partner_names[p_name] += 1
+                    partners_by_year[y][p_name] += 1
                     partners_by_month[m][p_name] += 1
                     if w:
                         partners_by_week[w][p_name] += 1
@@ -641,6 +683,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
 
                 cases_list.append({
                     "dt": curr["dt_str"],
+                    "year": y,
                     "month": m,
                     "week": w,
                     "hours": round(diff_hours, 1),
@@ -678,9 +721,14 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             return b
 
         finalize_bucket(overall)
+        by_year_sorted = {k: finalize_bucket(by_year[k]) for k in sorted(by_year.keys())}
         by_month_sorted = {k: finalize_bucket(by_month[k]) for k in sorted(by_month.keys())}
         by_week_sorted = {k: finalize_bucket(by_week[k]) for k in sorted(by_week.keys())}
         by_channel_out = {k: finalize_bucket(by_channel[k]) for k in ["전화", "채팅", "네이버톡톡"] if k in by_channel}
+        by_year_channel_out = {
+            y: {ch: finalize_bucket(by_year_channel[y][ch]) for ch in ["전화", "채팅", "네이버톡톡"] if ch in by_year_channel[y]}
+            for y in sorted(by_year_channel.keys())
+        }
         by_month_channel_out = {
             m: {ch: finalize_bucket(by_month_channel[m][ch]) for ch in ["전화", "채팅", "네이버톡톡"] if ch in by_month_channel[m]}
             for m in sorted(by_month_channel.keys())
@@ -688,6 +736,10 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         by_week_channel_out = {
             w: {ch: finalize_bucket(by_week_channel[w][ch]) for ch in ["전화", "채팅", "네이버톡톡"] if ch in by_week_channel[w]}
             for w in sorted(by_week_channel.keys())
+        }
+        partners_by_year_out = {
+            y: [{"name": k, "count": v} for k, v in partners_by_year[y].most_common(12)]
+            for y in sorted(partners_by_year.keys())
         }
         partners_by_month_out = {
             m: [{"name": k, "count": v} for k, v in partners_by_month[m].most_common(12)]
@@ -707,14 +759,17 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         return {
             "window_days": days,
             "summary": overall,
+            "by_year": by_year_sorted,
             "by_month": by_month_sorted,
             "by_week": by_week_sorted,
             "by_channel": by_channel_out,
+            "by_year_channel": by_year_channel_out,
             "by_month_channel": by_month_channel_out,
             "by_week_channel": by_week_channel_out,
             "transitions_real": [{"pair": k, "count": v} for k, v in transitions_real.most_common(10)],
             "top_tags_real": [{"tag": k, "count": v} for k, v in top_tags_real.most_common(12)],
             "top_partners": [{"name": k, "count": v} for k, v in partner_names.most_common(12)],
+            "partners_by_year": partners_by_year_out,
             "partners_by_month": partners_by_month_out,
             "partners_by_week": partners_by_week_out,
             "exclude_reasons": [{"reason": k, "count": v} for k, v in exclude_reasons.most_common(10)],
