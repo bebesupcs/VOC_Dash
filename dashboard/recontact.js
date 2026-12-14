@@ -126,7 +126,7 @@
     const pKey = String(period.key || "2026");
     const pLabel = period.label || pKey;
     const yr = pKey.slice(0, 4);
-    const isSupportedYear = /^\d{4}$/.test(yr) && Number(yr) >= 2026;
+    const isSupportedYear = /^\d{4}$/.test(yr) && Number(yr) >= 2025;
 
     if (mode === "weekly") {
       // pKey는 '2026-W49' 형식 (신규 YYYY-Wxx 키 우선, 구버전 W49 폴백)
@@ -286,7 +286,7 @@
 
     const outOfRangeNotice = ctx.isOutOfRange
       ? `<div class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-2.5 text-xs text-amber-800">
-           ⚠️ 옴니채널 재인입 분석은 <strong>2026년 데이터</strong>부터 제공됩니다. 좌측 사이드바에서 2026년 기간을 선택해 주세요.
+           ⚠️ 옴니채널 재인입 분석은 <strong>2025년 데이터</strong>부터 제공됩니다. 좌측 사이드바에서 2025년 이후 기간을 선택해 주세요.
          </div>`
       : "";
 

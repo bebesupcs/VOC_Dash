@@ -401,11 +401,13 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         is_phone_uc = mn_low in ("phonenumber", "phone_number", "phone") or mt_low in ("phonenumber", "phone_number", "phone")
         src_file = str(r[23] or "")
 
-        # ★ API 동기화 direction='INBOUND' 오적재 보정 (반드시 API 소스에 한정! 엑셀 원본 direction은 신뢰):
-        # 1) API 전화 건인데 standard_meet에 발신(is_inbound=0)만 있고 수신이 없는 경우 -> OUTBOUND로 재분류
-        # 2) standard_meet 미적재 API 전화 건 중 메모가 명백한 당사 발신('안내차연락' 등)인 경우 -> OUTBOUND로 재분류
+        # ★ direction 누락/오적재 보정 (API 소스 또는 2025년 구버전 엑셀처럼 direction이 공란인 경우에만 적용! 2026년 엑셀 명시적 INBOUND는 유지):
+        # 1) 전화 건인데 standard_meet에 발신(is_inbound=0)만 있고 수신이 없는 경우 -> OUTBOUND로 재분류
+        # 2) standard_meet 미적재 건 중 메모가 명백한 당사 발신('안내차연락' 등)인 경우 -> OUTBOUND로 재분류
+        raw_dir = (r[7] or "").strip().lower()
+        is_unreliable_dir = src_file.startswith("API:") or (raw_dir == "")
         is_reclassified_outbound = False
-        if is_phone_uc and src_file.startswith("API:"):
+        if is_phone_uc and is_unreliable_dir:
             if uc_id in outbound_only_uc_ids:
                 is_reclassified_outbound = True
             elif uc_id not in meet_by_uc:
