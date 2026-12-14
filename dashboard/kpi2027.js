@@ -1,0 +1,699 @@
+(function () {
+  "use strict";
+
+  let kpiValidMode = "A"; // "A": 비전화(채팅·톡톡) 전용, "B": 전 채널 통합(전화 포함)
+  let kpiDeductPromise = true; // 확인약속 미발신 차감 여부
+  let chartValidTrend = null;
+  let chartAiTrend = null;
+
+  function esc(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtNum(n) {
+    return Number(n || 0).toLocaleString("ko-KR");
+  }
+
+  function fmtPct(num, den, digits = 1) {
+    if (!den) return "-";
+    return ((num / den) * 100).toFixed(digits) + "%";
+  }
+
+  function getSelectedMonths(allMonths) {
+    const E = window.VOC_ENGINE;
+    if (!E || typeof E.getPeriod !== "function") {
+      const latestYear = allMonths.length ? allMonths[allMonths.length - 1].slice(0, 4) : "2026";
+      return {
+        label: latestYear + "년 전체",
+        year: latestYear,
+        months: allMonths.filter((m) => m.startsWith(latestYear)),
+      };
+    }
+    const mode = E.state ? E.state.mode : "yearly";
+    const p = E.getPeriod();
+    const key = (p && p.key) || "";
+    const yr = key.slice(0, 4) || "2026";
+
+    if (mode === "yearly" && /^\d{4}$/.test(key)) {
+      return {
+        label: key + "년 전체",
+        year: key,
+        months: allMonths.filter((m) => m.startsWith(key + "-")),
+      };
+    }
+    if (mode === "quarterly" && /^\d{4}-Q[1-4]$/.test(key)) {
+      const q = parseInt(key.slice(-1), 10);
+      const qMonths = [1, 2, 3].map((i) => `${yr}-${String((q - 1) * 3 + i).padStart(2, "0")}`);
+      return {
+        label: `${yr}년 ${q}분기`,
+        year: yr,
+        months: allMonths.filter((m) => qMonths.includes(m)),
+      };
+    }
+    if (mode === "monthly" && /^\d{4}-\d{2}$/.test(key)) {
+      return {
+        label: `${yr}년 ${parseInt(key.slice(5, 7), 10)}월`,
+        year: yr,
+        months: allMonths.filter((m) => m === key),
+      };
+    }
+    // Weekly mode -> show full year of that week so KPI monthly metrics remain meaningful
+    return {
+      label: `${yr}년 누적 (주간 선택 기준)`,
+      year: yr,
+      months: allMonths.filter((m) => m.startsWith(yr + "-")),
+    };
+  }
+
+  function aggregateCsat(csatByMonth, months) {
+    const acc = {
+      resp: 0, sat45: 0, score_sum: 0,
+      simple_resp: 0, simple_sat45: 0, simple_sum: 0,
+      claim_resp: 0, claim_sat45: 0, claim_sum: 0,
+      agent_handled: 0, chat_agent: 0,
+      scores: { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 },
+    };
+    for (const m of months) {
+      const d = csatByMonth[m];
+      if (!d) continue;
+      acc.resp += d.resp || 0;
+      acc.sat45 += d.sat45 || 0;
+      acc.score_sum += d.score_sum || 0;
+      acc.simple_resp += d.simple_resp || 0;
+      acc.simple_sat45 += d.simple_sat45 || 0;
+      acc.simple_sum += d.simple_sum || 0;
+      acc.claim_resp += d.claim_resp || 0;
+      acc.claim_sat45 += d.claim_sat45 || 0;
+      acc.claim_sum += d.claim_sum || 0;
+      acc.agent_handled += d.agent_handled || 0;
+      acc.chat_agent += d.chat_agent || 0;
+      if (d.scores) {
+        for (const k of ["1", "2", "3", "4", "5"]) {
+          acc.scores[k] += d.scores[k] || 0;
+        }
+      }
+    }
+    acc.sat_rate = acc.resp ? +((acc.sat45 / acc.resp) * 100).toFixed(1) : null;
+    acc.avg_score = acc.resp ? +(acc.score_sum / acc.resp).toFixed(2) : null;
+    acc.simple_rate = acc.simple_resp ? +((acc.simple_sat45 / acc.simple_resp) * 100).toFixed(1) : null;
+    acc.claim_rate = acc.claim_resp ? +((acc.claim_sat45 / acc.claim_resp) * 100).toFixed(1) : null;
+    acc.resp_rate = acc.agent_handled ? +((acc.resp / acc.agent_handled) * 100).toFixed(2) : null;
+    return acc;
+  }
+
+  function aggregateValid(validByMonth, months) {
+    const acc = {
+      np_tot: 0, np_ok8: 0, np_ok24: 0, np_over24: 0, np_no_ans: 0,
+      np_ok2: 0, np_close8: 0, np_snooze: 0,
+      chat_tot: 0, chat_ok8: 0, naver_tot: 0, naver_ok8: 0,
+      ph_tot: 0, ph_ok8: 0, promise_fail: 0,
+    };
+    for (const m of months) {
+      const d = validByMonth[m];
+      if (!d) continue;
+      for (const k of Object.keys(acc)) {
+        acc[k] += d[k] || 0;
+      }
+    }
+    const pf = kpiDeductPromise ? acc.promise_fail : 0;
+    const denomA = acc.np_tot;
+    const numA = Math.max(0, acc.np_ok8 - pf);
+    const denomB = acc.np_tot + acc.ph_tot;
+    const numB = Math.max(0, acc.np_ok8 + acc.ph_ok8 - pf);
+
+    acc.rateA = denomA ? +((numA / denomA) * 100).toFixed(2) : null;
+    acc.rateB = denomB ? +((numB / denomB) * 100).toFixed(2) : null;
+    acc.activeDenom = kpiValidMode === "A" ? denomA : denomB;
+    acc.activeNum = kpiValidMode === "A" ? numA : numB;
+    acc.activeRate = kpiValidMode === "A" ? acc.rateA : acc.rateB;
+    acc.delayCnt = acc.np_ok24 + acc.np_over24;
+    acc.rate2h = acc.np_tot ? +((acc.np_ok2 / acc.np_tot) * 100).toFixed(1) : null;
+    acc.close8Rate = acc.np_tot ? +((acc.np_close8 / acc.np_tot) * 100).toFixed(1) : null;
+    return acc;
+  }
+
+  function aggregateAi(aiByMonth, months) {
+    const acc = {
+      ai_inflow: 0, ai_completed: 0, ai_transferred: 0,
+      chat_in: 0, chat_cmp: 0, naver_in: 0, naver_cmp: 0,
+      cx_eval: 0, cx_pass4: 0, cx_low3: 0, cx_sum: 0,
+    };
+    for (const m of months) {
+      const d = aiByMonth[m];
+      if (!d) continue;
+      for (const k of Object.keys(acc)) {
+        acc[k] += d[k] || 0;
+      }
+    }
+    acc.self_rate = acc.ai_inflow ? +((acc.ai_completed / acc.ai_inflow) * 100).toFixed(1) : null;
+    acc.chat_rate = acc.chat_in ? +((acc.chat_cmp / acc.chat_in) * 100).toFixed(1) : null;
+    acc.naver_rate = acc.naver_in ? +((acc.naver_cmp / acc.naver_in) * 100).toFixed(1) : null;
+    acc.cx_pass_rate = acc.cx_eval ? +((acc.cx_pass4 / acc.cx_eval) * 100).toFixed(1) : null;
+    acc.cx_avg = acc.cx_eval ? +(acc.cx_sum / acc.cx_eval).toFixed(2) : null;
+    return acc;
+  }
+
+  function aggregateRecontact(months) {
+    const rc = window.VOC_DATA && window.VOC_DATA.RECONTACT_ANALYTICS;
+    const byMonth = rc && rc.windows && rc.windows["7d"] && rc.windows["7d"].by_month;
+    const acc = { denom: 0, real: 0, claim: 0, simple: 0, promise_no_ob: 0, missed: 0, bot: 0 };
+    if (!byMonth) return acc;
+    for (const m of months) {
+      const d = byMonth[m];
+      if (!d) continue;
+      acc.denom += d.customer_identifiable || d.customer_total || 0;
+      acc.real += d.real_recontact || 0;
+      acc.claim += d.real_claim || 0;
+      acc.simple += d.real_simple || 0;
+      acc.promise_no_ob += d.callback_no_ob || 0;
+      acc.missed += d.missed_or_drop || 0;
+      acc.bot += d.bot_ivr_handoff || 0;
+    }
+    acc.real_rate = acc.denom ? +((acc.real / acc.denom) * 100).toFixed(2) : null;
+    acc.claim_rate = acc.denom ? +((acc.claim / acc.denom) * 100).toFixed(2) : null;
+    return acc;
+  }
+
+  function statusBadge(ok, warnText) {
+    if (ok === null) {
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-zinc-100 text-zinc-600">${esc(warnText || "기준선 측정")}</span>`;
+    }
+    if (ok) {
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">✓ 목표 달성</span>`;
+    }
+    return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">▲ 개선 필요</span>`;
+  }
+
+  function renderKpi2027() {
+    const root = document.getElementById("kpi2027View");
+    if (!root) return;
+
+    const data = window.VOC_DATA && window.VOC_DATA.KPI_2027;
+    if (!data || !data.months) {
+      root.innerHTML = `<div class="p-8 text-center text-zinc-500 text-sm">2027 KPI 데이터가 아직 생성되지 않았습니다. 데이터 동기화를 실행해 주세요.</div>`;
+      return;
+    }
+
+    const targets = data.targets || {};
+    const sel = getSelectedMonths(data.months);
+    const months = sel.months;
+    const yearMonths = data.months.filter((m) => m.startsWith(sel.year + "-"));
+
+    const csat = aggregateCsat(data.csat.by_month || {}, months);
+    const valid = aggregateValid(data.valid_answer.by_month || {}, months);
+    const ai = aggregateAi(data.ai.by_month || {}, months);
+    const rc = aggregateRecontact(months);
+
+    const csatOk = csat.sat_rate !== null ? csat.sat_rate >= (targets.csat_rate || 85) : null;
+    const validOk = valid.activeRate !== null ? valid.activeRate >= (targets.valid_answer_rate || 95) : null;
+    const rcOk = rc.real_rate !== null ? rc.real_rate <= (targets.recontact_rate || 1.5) : null;
+    const aiOk = ai.self_rate !== null ? ai.self_rate >= (targets.ai_self_rate || 45) : null;
+
+    const topTransferTags = (data.ai.transfer_top_tags && data.ai.transfer_top_tags[sel.year]) || [];
+    const lowItems = (data.csat.low_items || []).filter((it) => !sel.year || (it.ym || "").startsWith(sel.year));
+
+    root.innerHTML = `
+      <div class="space-y-6 pb-10">
+        <!-- 헤더 -->
+        <div class="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-xl">🎯</span>
+              <h2 class="text-lg font-bold text-zinc-900">2027 CX팀 KPI 종합 현황판</h2>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200">${esc(sel.label)}</span>
+            </div>
+            <p class="text-xs text-zinc-500 mt-1">베베숲 CX팀 5대 공식 KPI (가중치 100%) 실측 현황과 2027년 목표 달성 여부를 한눈에 점검·고도화합니다.</p>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <span class="px-2.5 py-1 rounded-lg bg-zinc-100 text-zinc-700 font-medium">가중치 합계: <b>100%</b> (30·20·20·20·10)</span>
+          </div>
+        </div>
+
+        <!-- 5대 KPI 종합 스코어카드 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
+          <!-- KPI 1: CSAT -->
+          <div class="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">KPI 1 · 가중치 30%</span>
+                ${statusBadge(csatOk, "1Q 기준선 확정")}
+              </div>
+              <div class="text-sm font-bold text-zinc-900 mt-2">⭐ 상담 후 고객만족도 CSAT</div>
+              <div class="mt-2 flex items-baseline gap-2">
+                <span class="text-2xl font-extrabold text-zinc-900 tnum">${csat.sat_rate !== null ? csat.sat_rate + "%" : "-"}</span>
+                <span class="text-xs font-semibold text-zinc-500">${csat.avg_score !== null ? csat.avg_score + "점 / 5" : ""}</span>
+              </div>
+              <div class="text-[11px] text-zinc-500 mt-1">목표: <b>85% / 4.3점+</b> · 응답 <b>${fmtNum(csat.resp)}건</b></div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
+              <span>단순 ${csat.simple_rate !== null ? csat.simple_rate + "%" : "-"} / 클레임 ${csat.claim_rate !== null ? csat.claim_rate + "%" : "-"}</span>
+            </div>
+          </div>
+
+          <!-- KPI 2: 24h 유효 답변율 -->
+          <div class="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">KPI 2 · 가중치 20%</span>
+                ${statusBadge(validOk)}
+              </div>
+              <div class="text-sm font-bold text-zinc-900 mt-2">⚡ 24h 내 최초 유효 답변율</div>
+              <div class="mt-2 flex items-baseline gap-2">
+                <span class="text-2xl font-extrabold text-teal-700 tnum">${valid.activeRate !== null ? valid.activeRate + "%" : "-"}</span>
+                <span class="text-[11px] font-semibold text-zinc-500">${kpiValidMode === "A" ? "안A 비전화" : "안B 전채널"}</span>
+              </div>
+              <div class="text-[11px] text-zinc-500 mt-1">목표: <b>95% 이상</b> · 모수 ${fmtNum(valid.activeDenom)}건</div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
+              <span>지연 ${fmtNum(valid.delayCnt)} · 미응답 ${fmtNum(valid.np_no_ans)} · 미발신 ${fmtNum(valid.promise_fail)}</span>
+            </div>
+          </div>
+
+          <!-- KPI 3: 7일 재인입율 -->
+          <div class="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">KPI 3 · 가중치 20%</span>
+                ${statusBadge(rcOk)}
+              </div>
+              <div class="text-sm font-bold text-zinc-900 mt-2">🔁 동일 사유 7일 재문의율</div>
+              <div class="mt-2 flex items-baseline gap-2">
+                <span class="text-2xl font-extrabold text-indigo-700 tnum">${rc.real_rate !== null ? rc.real_rate + "%" : "-"}</span>
+                <span class="text-xs font-semibold text-zinc-500">${fmtNum(rc.real)}건</span>
+              </div>
+              <div class="text-[11px] text-zinc-500 mt-1">목표: <b>1.5% 이하</b> · 클레임 ${fmtNum(rc.claim)} / 단순 ${fmtNum(rc.simple)}</div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px]">
+              <span class="text-zinc-500">미발신 ${fmtNum(rc.promise_no_ob)}건</span>
+              <button type="button" onclick="window.switchView && window.switchView('recontact')" class="text-indigo-600 hover:underline font-semibold">상세 보기 →</button>
+            </div>
+          </div>
+
+          <!-- KPI 4: 품질 이슈 후속 조치 (준비중) -->
+          <div class="bg-zinc-50/80 rounded-2xl border border-dashed border-zinc-300 p-4 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-zinc-600 bg-zinc-200/70 px-2 py-0.5 rounded-md">KPI 4 · 가중치 20%</span>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-zinc-200 text-zinc-600">정의 예정</span>
+              </div>
+              <div class="text-sm font-bold text-zinc-700 mt-2">🛡️ 품질 이슈 후속 조치·검증</div>
+              <div class="mt-2 text-lg font-bold text-zinc-400">추후 연동 예정</div>
+              <div class="text-[11px] text-zinc-500 mt-1">검증 기한 도래 이슈 중 사전 정의 방식으로 효과 확인 비율</div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-zinc-200/70 text-[11px] text-zinc-400">
+              출처: 품질이슈 관리문서
+            </div>
+          </div>
+
+          <!-- KPI 5: AI 상담 운영 -->
+          <div class="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-md">KPI 5 · 가중치 10%</span>
+                ${statusBadge(aiOk)}
+              </div>
+              <div class="text-sm font-bold text-zinc-900 mt-2">🤖 AI 상담 운영 & 품질</div>
+              <div class="mt-2 flex items-baseline gap-2">
+                <span class="text-2xl font-extrabold text-violet-700 tnum">${ai.cx_pass_rate !== null ? ai.cx_pass_rate + "%" : (ai.self_rate !== null ? ai.self_rate + "%" : "-")}</span>
+                <span class="text-[11px] font-semibold text-zinc-500">${ai.cx_pass_rate !== null ? "품질통과" : "자체처리"}</span>
+              </div>
+              <div class="text-[11px] text-zinc-500 mt-1">목표: <b>품질 85%+</b> / <b>자체처리 45%+</b></div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
+              <span>자체처리 <b>${ai.self_rate !== null ? ai.self_rate + "%" : "-"}</b> (톡톡 ${ai.naver_rate !== null ? ai.naver_rate + "%" : "-"})</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 섹션 1: KPI #2 (24시간 내 최초 유효 답변율 — 안 A/B 토글) -->
+        <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-zinc-900">⚡ [KPI 2] 24시간(1영업일) 내 최초 유효 답변율</h3>
+              <p class="text-xs text-zinc-500 mt-0.5">영업시간(<code>InOperation</code>) 기준 · 주말/공휴일 자동 제외 · 종료(Closed) 및 프로세스 안내 보류(Snoozed) 기준</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="inline-flex rounded-lg bg-zinc-100 p-0.5 border border-zinc-200">
+                <button type="button" id="kpiValidBtnA" class="px-3 py-1.5 rounded-md text-xs font-semibold transition ${kpiValidMode === "A" ? "bg-teal-700 text-white shadow-sm" : "text-zinc-600 hover:text-zinc-900"}">안 A · 비전화(채팅·톡톡)</button>
+                <button type="button" id="kpiValidBtnB" class="px-3 py-1.5 rounded-md text-xs font-semibold transition ${kpiValidMode === "B" ? "bg-teal-700 text-white shadow-sm" : "text-zinc-600 hover:text-zinc-900"}">안 B · 전 채널(전화 포함)</button>
+              </div>
+              <label class="inline-flex items-center gap-1.5 text-xs text-zinc-700 bg-zinc-50 px-2.5 py-1.5 rounded-lg border border-zinc-200 cursor-pointer">
+                <input type="checkbox" id="kpiDeductPromiseChk" ${kpiDeductPromise ? "checked" : ""} class="rounded text-teal-600" />
+                <span>확인약속 미발신 차감 (${fmtNum(valid.promise_fail)}건)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+            <div class="rounded-xl bg-teal-50/70 border border-teal-100 p-3">
+              <div class="text-[11px] text-teal-800 font-semibold">안 A (비전화)</div>
+              <div class="text-lg font-extrabold text-teal-900 tnum mt-0.5">${valid.rateA !== null ? valid.rateA + "%" : "-"}</div>
+              <div class="text-[10px] text-teal-700">모수 ${fmtNum(valid.np_tot)}건</div>
+            </div>
+            <div class="rounded-xl bg-sky-50/70 border border-sky-100 p-3">
+              <div class="text-[11px] text-sky-800 font-semibold">안 B (전 채널)</div>
+              <div class="text-lg font-extrabold text-sky-900 tnum mt-0.5">${valid.rateB !== null ? valid.rateB + "%" : "-"}</div>
+              <div class="text-[10px] text-sky-700">모수 ${fmtNum(valid.np_tot + valid.ph_tot)}건</div>
+            </div>
+            <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
+              <div class="text-[11px] text-zinc-500 font-medium">💬 채팅 1영업일 내</div>
+              <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${fmtPct(valid.chat_ok8, valid.chat_tot, 2)}</div>
+              <div class="text-[10px] text-zinc-500">${fmtNum(valid.chat_ok8)} / ${fmtNum(valid.chat_tot)}</div>
+            </div>
+            <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
+              <div class="text-[11px] text-zinc-500 font-medium">🟢 네이버톡톡 1영업일 내</div>
+              <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${fmtPct(valid.naver_ok8, valid.naver_tot, 2)}</div>
+              <div class="text-[10px] text-zinc-500">${fmtNum(valid.naver_ok8)} / ${fmtNum(valid.naver_tot)}</div>
+            </div>
+            <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
+              <div class="text-[11px] text-zinc-500 font-medium">1영업일 내 종결 / 스누즈</div>
+              <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${valid.close8Rate !== null ? valid.close8Rate + "%" : "-"}</div>
+              <div class="text-[10px] text-zinc-500">스누즈 전환 ${fmtNum(valid.np_snooze)}건</div>
+            </div>
+            <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
+              <div class="text-[11px] text-zinc-500 font-medium">⚡ 영업 2시간 내 응답</div>
+              <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${valid.rate2h !== null ? valid.rate2h + "%" : "-"}</div>
+              <div class="text-[10px] text-zinc-500">비전화 초고속 지표</div>
+            </div>
+          </div>
+
+          <div class="h-60">
+            <canvas id="kpiValidTrendChart"></canvas>
+          </div>
+        </div>
+
+        <!-- 섹션 2: KPI #5 (AI 상담 운영 분석 & 품질) -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div class="lg:col-span-7 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-base font-bold text-zinc-900">🤖 [KPI 5] AI(ALF) 자체 처리율 & 답변 품질 추이</h3>
+                <p class="text-xs text-zinc-500 mt-0.5">목표: <b>AI 답변 품질 통과율(alfCxScore 4+) 85%+</b> · <b>자체 처리율 45%+</b></p>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-3">
+              <div class="rounded-xl bg-violet-50/70 border border-violet-100 p-3">
+                <div class="text-[11px] text-violet-800 font-semibold">AI 답변 품질 (4.0+)</div>
+                <div class="text-lg font-extrabold text-violet-900 tnum mt-0.5">${ai.cx_pass_rate !== null ? ai.cx_pass_rate + "%" : "-"}</div>
+                <div class="text-[10px] text-violet-700">평가 ${fmtNum(ai.cx_eval)}건 · 저점(&lt;3) ${fmtNum(ai.cx_low3)}건</div>
+              </div>
+              <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
+                <div class="text-[11px] text-zinc-600 font-semibold">💬 채팅 자체 처리율</div>
+                <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${ai.chat_rate !== null ? ai.chat_rate + "%" : "-"}</div>
+                <div class="text-[10px] text-zinc-500">${fmtNum(ai.chat_cmp)} / ${fmtNum(ai.chat_in)}건</div>
+              </div>
+              <div class="rounded-xl bg-amber-50/70 border border-amber-200/70 p-3">
+                <div class="text-[11px] text-amber-800 font-semibold">🟢 톡톡 자체 처리율</div>
+                <div class="text-lg font-bold text-amber-900 tnum mt-0.5">${ai.naver_rate !== null ? ai.naver_rate + "%" : "-"}</div>
+                <div class="text-[10px] text-amber-700">${fmtNum(ai.naver_cmp)} / ${fmtNum(ai.naver_in)}건 (목표 42%+)</div>
+              </div>
+            </div>
+            <div class="h-56">
+              <canvas id="kpiAiTrendChart"></canvas>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-3">
+            <div>
+              <h3 class="text-base font-bold text-zinc-900">📌 AI → 상담사 이관 TOP 유형 (${esc(sel.year)}년)</h3>
+              <p class="text-xs text-zinc-500 mt-0.5">지식베이스·콘텐츠 개선 최우선 타겟</p>
+            </div>
+            <div class="overflow-y-auto max-h-72">
+              <table class="w-full text-xs">
+                <thead class="text-zinc-500 border-b border-zinc-200 bg-zinc-50/80 sticky top-0">
+                  <tr>
+                    <th class="py-2 px-2 text-left">순위</th>
+                    <th class="py-2 px-2 text-left">상담 태그</th>
+                    <th class="py-2 px-2 text-right">이관 건수</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-100">
+                  ${
+                    topTransferTags.length
+                      ? topTransferTags
+                          .slice(0, 12)
+                          .map(
+                            (t, i) => `
+                        <tr class="hover:bg-zinc-50">
+                          <td class="py-1.5 px-2 text-zinc-400 font-semibold">${i + 1}</td>
+                          <td class="py-1.5 px-2 text-zinc-800 font-medium">${esc(t.tag)}</td>
+                          <td class="py-1.5 px-2 text-right font-bold text-violet-700 tnum">${fmtNum(t.count)}건</td>
+                        </tr>`
+                          )
+                          .join("")
+                      : `<tr><td colspan="3" class="py-6 text-center text-zinc-400">해당 연도 AI 이관 데이터가 없습니다.</td></tr>`
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- 섹션 3: KPI #1 (상담 후 고객만족도 CSAT 상세) -->
+        <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-bold text-zinc-900">⭐ [KPI 1] 상담 후 고객만족도 (CSAT) 상세</h3>
+              <p class="text-xs text-zinc-500 mt-0.5">목표: <b>만족률 85% / 평균 4.3점+</b> (1Q 기준선 측정 확정 · 월 유효 표본 100건+ 목표)</p>
+            </div>
+            <div class="text-xs text-zinc-500">
+              전체 응답률: <b>${csat.resp_rate !== null ? csat.resp_rate + "%" : "-"}</b> (${fmtNum(csat.resp)} / ${fmtNum(csat.agent_handled)}건)
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div class="lg:col-span-5 space-y-2.5">
+              <div class="grid grid-cols-2 gap-2.5">
+                <div class="rounded-xl bg-sky-50/70 border border-sky-100 p-3">
+                  <div class="text-[11px] text-sky-800 font-semibold">🔵 단순 문의 CSAT</div>
+                  <div class="text-lg font-extrabold text-sky-900 tnum mt-0.5">${csat.simple_rate !== null ? csat.simple_rate + "%" : "-"}</div>
+                  <div class="text-[10px] text-sky-700">응답 ${fmtNum(csat.simple_resp)}건 · 평균 ${csat.simple_resp ? (csat.simple_sum / csat.simple_resp).toFixed(2) : "-"}점</div>
+                </div>
+                <div class="rounded-xl bg-rose-50/70 border border-rose-100 p-3">
+                  <div class="text-[11px] text-rose-800 font-semibold">🔴 클레임 CSAT</div>
+                  <div class="text-lg font-extrabold text-rose-900 tnum mt-0.5">${csat.claim_rate !== null ? csat.claim_rate + "%" : "-"}</div>
+                  <div class="text-[10px] text-rose-700">응답 ${fmtNum(csat.claim_resp)}건 · 평균 ${csat.claim_resp ? (csat.claim_sum / csat.claim_resp).toFixed(2) : "-"}점</div>
+                </div>
+              </div>
+              <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3 space-y-1.5">
+                <div class="text-[11px] font-semibold text-zinc-600 mb-1">점수 분포 (1~5점)</div>
+                ${["5", "4", "3", "2", "1"]
+                  .map((s) => {
+                    const c = csat.scores[s] || 0;
+                    const pct = csat.resp ? Math.round((c / csat.resp) * 100) : 0;
+                    const barColor = Number(s) >= 4 ? "bg-emerald-500" : Number(s) === 3 ? "bg-amber-400" : "bg-rose-500";
+                    return `
+                    <div class="flex items-center gap-2 text-xs">
+                      <span class="w-8 font-semibold text-zinc-600">${s}점</span>
+                      <div class="flex-1 h-2 bg-zinc-200 rounded-full overflow-hidden">
+                        <div class="h-full ${barColor}" style="width:${pct}%"></div>
+                      </div>
+                      <span class="w-16 text-right text-zinc-600 tnum">${c}건 (${pct}%)</span>
+                    </div>`;
+                  })
+                  .join("")}
+              </div>
+            </div>
+
+            <div class="lg:col-span-7">
+              <div class="text-xs font-semibold text-zinc-700 mb-2">🚨 최근 저점(1~3점) 접수 내역 (${esc(sel.year)}년)</div>
+              <div class="overflow-y-auto max-h-56 border border-zinc-200/70 rounded-xl">
+                <table class="w-full text-xs">
+                  <thead class="bg-zinc-50 text-zinc-500 border-b border-zinc-200 sticky top-0">
+                    <tr>
+                      <th class="py-2 px-2.5 text-left">일자</th>
+                      <th class="py-2 px-2 text-center">점수</th>
+                      <th class="py-2 px-2 text-center">구분</th>
+                      <th class="py-2 px-2 text-left">담당자</th>
+                      <th class="py-2 px-2 text-left">상담 태그</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-zinc-100">
+                    ${
+                      lowItems.length
+                        ? lowItems
+                            .slice(0, 12)
+                            .map(
+                              (it) => `
+                          <tr class="hover:bg-zinc-50">
+                            <td class="py-1.5 px-2.5 text-zinc-600 tnum">${esc(it.date)}</td>
+                            <td class="py-1.5 px-2 text-center"><span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">${it.score}점</span></td>
+                            <td class="py-1.5 px-2 text-center text-zinc-600">${esc(it.type)}</td>
+                            <td class="py-1.5 px-2 text-zinc-700">${esc(it.manager || "-")}</td>
+                            <td class="py-1.5 px-2 text-zinc-600 truncate max-w-[200px]">${esc(it.tags || "-")}</td>
+                          </tr>`
+                            )
+                            .join("")
+                        : `<tr><td colspan="5" class="py-6 text-center text-zinc-400">해당 기간 저점(1~3점) 내역이 없습니다.</td></tr>`
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Bind interactive controls
+    const btnA = document.getElementById("kpiValidBtnA");
+    const btnB = document.getElementById("kpiValidBtnB");
+    const chkP = document.getElementById("kpiDeductPromiseChk");
+    if (btnA) btnA.addEventListener("click", () => { kpiValidMode = "A"; renderKpi2027(); });
+    if (btnB) btnB.addEventListener("click", () => { kpiValidMode = "B"; renderKpi2027(); });
+    if (chkP) chkP.addEventListener("change", (e) => { kpiDeductPromise = !!e.target.checked; renderKpi2027(); });
+
+    // Render Chart 1: Monthly Valid Answer Rate
+    renderValidChart(data.valid_answer.by_month || {}, yearMonths);
+    // Render Chart 2: Monthly AI Self-Resolution & Quality Pass Rate
+    renderAiChart(data.ai.by_month || {}, yearMonths);
+  }
+
+  function renderValidChart(validByMonth, yearMonths) {
+    const canvas = document.getElementById("kpiValidTrendChart");
+    if (!canvas || typeof Chart === "undefined") return;
+    if (chartValidTrend) { chartValidTrend.destroy(); chartValidTrend = null; }
+
+    const labels = yearMonths.map((m) => m.slice(5) + "월");
+    const seriesA = [];
+    const seriesB = [];
+    const targetLine = [];
+
+    for (const m of yearMonths) {
+      const d = validByMonth[m];
+      if (!d) {
+        seriesA.push(null);
+        seriesB.push(null);
+        targetLine.push(95);
+        continue;
+      }
+      const pf = kpiDeductPromise ? (d.promise_fail || 0) : 0;
+      const rA = d.np_tot ? +((Math.max(0, (d.np_ok8 || 0) - pf) / d.np_tot) * 100).toFixed(1) : null;
+      const totB = (d.np_tot || 0) + (d.ph_tot || 0);
+      const rB = totB && (d.ph_tot || 0) > 0 ? +((Math.max(0, (d.np_ok8 || 0) + (d.ph_ok8 || 0) - pf) / totB) * 100).toFixed(1) : null;
+      seriesA.push(rA);
+      seriesB.push(rB);
+      targetLine.push(95);
+    }
+
+    chartValidTrend = new Chart(canvas.getContext("2d"), {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "안 A · 비전화(채팅·톡톡) %",
+            data: seriesA,
+            borderColor: "#0f766e",
+            backgroundColor: "rgba(15,118,110,0.08)",
+            borderWidth: kpiValidMode === "A" ? 3 : 1.5,
+            tension: 0.25,
+            fill: kpiValidMode === "A",
+            pointRadius: 3.5,
+          },
+          {
+            label: "안 B · 전 채널 통합 %",
+            data: seriesB,
+            borderColor: "#0284c7",
+            backgroundColor: "rgba(2,132,199,0.08)",
+            borderWidth: kpiValidMode === "B" ? 3 : 1.5,
+            tension: 0.25,
+            fill: kpiValidMode === "B",
+            pointRadius: 3.5,
+          },
+          {
+            label: "2027 목표 (95%)",
+            data: targetLine,
+            borderColor: "#ef4444",
+            borderDash: [5, 5],
+            borderWidth: 1.5,
+            pointRadius: 0,
+            fill: false,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: "top", labels: { boxWidth: 12, font: { size: 11 } } } },
+        scales: {
+          y: { suggestedMin: 70, max: 100, ticks: { callback: (v) => v + "%", font: { size: 11 } } },
+          x: { ticks: { font: { size: 11 } } },
+        },
+      },
+    });
+  }
+
+  function renderAiChart(aiByMonth, yearMonths) {
+    const canvas = document.getElementById("kpiAiTrendChart");
+    if (!canvas || typeof Chart === "undefined") return;
+    if (chartAiTrend) { chartAiTrend.destroy(); chartAiTrend = null; }
+
+    const labels = yearMonths.map((m) => m.slice(5) + "월");
+    const selfRates = [];
+    const naverRates = [];
+    const cxPassRates = [];
+
+    for (const m of yearMonths) {
+      const d = aiByMonth[m];
+      if (!d) {
+        selfRates.push(null); naverRates.push(null); cxPassRates.push(null);
+        continue;
+      }
+      selfRates.push(d.ai_inflow ? +((d.ai_completed / d.ai_inflow) * 100).toFixed(1) : null);
+      naverRates.push(d.naver_in ? +((d.naver_cmp / d.naver_in) * 100).toFixed(1) : null);
+      cxPassRates.push(d.cx_eval ? +((d.cx_pass4 / d.cx_eval) * 100).toFixed(1) : null);
+    }
+
+    chartAiTrend = new Chart(canvas.getContext("2d"), {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "AI 답변 품질 통과율 (4.0+) %",
+            data: cxPassRates,
+            borderColor: "#7c3aed",
+            backgroundColor: "rgba(124,58,237,0.08)",
+            borderWidth: 2.5,
+            tension: 0.25,
+            spanGaps: true,
+            pointRadius: 4,
+          },
+          {
+            label: "전체 자체 처리율 %",
+            data: selfRates,
+            borderColor: "#0f766e",
+            borderWidth: 2.5,
+            tension: 0.25,
+            pointRadius: 3.5,
+          },
+          {
+            label: "네이버톡톡 자체 처리율 %",
+            data: naverRates,
+            borderColor: "#f59e0b",
+            borderDash: [4, 3],
+            borderWidth: 2,
+            tension: 0.25,
+            pointRadius: 3,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: "top", labels: { boxWidth: 12, font: { size: 11 } } } },
+        scales: {
+          y: { suggestedMin: 20, max: 100, ticks: { callback: (v) => v + "%", font: { size: 11 } } },
+          x: { ticks: { font: { size: 11 } } },
+        },
+      },
+    });
+  }
+
+  window.renderKpi2027 = renderKpi2027;
+})();

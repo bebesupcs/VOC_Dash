@@ -1265,6 +1265,19 @@ def extract_dashboard_data(db_path, out_dir):
     except Exception as e:
         print(f"⚠️ 옴니채널 재인입 분석 건너뜀: {e}")
 
+    # 5.6 2027 CX팀 5대 KPI 종합 현황판 데이터 생성
+    kpi_2027_analytics = {}
+    try:
+        import importlib
+        import kpi_2027_analytics as _kpi_mod
+        importlib.reload(_kpi_mod)
+        conn_kpi = sqlite3.connect(str(db_path))
+        kpi_2027_analytics = _kpi_mod.compute_kpi_2027_analytics(conn_kpi, recontact_analytics=recontact_analytics)
+        conn_kpi.close()
+        print(f"✓ 2027 KPI 종합 현황판 데이터 생성 완료 (연도: {kpi_2027_analytics.get('years', [])}, 월: {len(kpi_2027_analytics.get('months', []))}개)")
+    except Exception as e:
+        print(f"⚠️ 2027 KPI 종합 현황판 생성 건너뜀: {e}")
+
     # 6. JavaScript 및 JSON 파일 생성
     channels = ["상담사챗", "챗봇(ALF)", "전화", "배송접수"]
 
@@ -1293,7 +1306,8 @@ def extract_dashboard_data(db_path, out_dir):
         "OPERATIONAL_KPIS": operational_kpis,
         "ISSUE_BREAKDOWN": issue_breakdown,
         "QUALITY_RAW": quality_raw_rows,
-        "RECONTACT_ANALYTICS": recontact_analytics
+        "RECONTACT_ANALYTICS": recontact_analytics,
+        "KPI_2027": kpi_2027_analytics
     }
 
     # data.js 출력
