@@ -276,7 +276,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         if m_obj["uc_id"]:
             meet_by_uc[m_obj["uc_id"]].append(m_obj)
 
-    # 1-2. standard_meet 아웃바운드 콜
+    # 1-2. standard_meet 아웃바운드 콜 (user_chat_id별 발신 여부도 함께 매핑)
     cur.execute("""
         SELECT user_chat_id, started_at, to_number, is_answered
         FROM standard_meet
@@ -284,12 +284,16 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         ORDER BY started_at
     """, (min_date,))
     raw_outbounds = []
+    outbound_only_uc_ids = set()
     for r in cur.fetchall():
         odt = _parse_dt(r[1])
         if not odt:
             continue
+        uc_id = (r[0] or "").strip()
+        if uc_id and uc_id not in meet_by_uc:
+            outbound_only_uc_ids.add(uc_id)
         raw_outbounds.append({
-            "uc_id": (r[0] or "").strip(),
+            "uc_id": uc_id,
             "dt": odt,
             "to_number": (r[2] or "").strip(),
             "is_answered": int(r[3] or 0),
@@ -325,7 +329,7 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
             u.month, u.week, u.week_start_date,
             {uid_expr} as user_id, {reop_expr} as reopened, {reop_cnt_expr} as reopen_cnt,
             d.customer_issue, d.cs_action, d.special_note, d.order_no,
-            u.assigneeId
+            u.assigneeId, u.__source_file
         FROM userchat u
         LEFT JOIN userchat_description d ON u.id = d.id
         WHERE u.managedAt >= ?
@@ -333,6 +337,11 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
           AND COALESCE(u.tag_c, '') NOT IN ('테스트', '오발신')
         ORDER BY u.managedAt
     """, (min_date,))
+
+    API_OUTBOUND_TEXT_KW = (
+        "안내차연락", "확인차연락", "안내차전화", "확인차전화", "품질안내차",
+        "발송안내차", "수거안내차", "부재/문자", "연락드렸", "재안내차연락"
+    )
 
     raw_events = []
     seen_uc_ids = set()
@@ -349,6 +358,33 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         uid = (r[15] or "").strip()
         if uid:
             uc_to_uid[uc_id] = uid
+
+        mn_low = (r[8] or "").strip().lower()
+        mt_low = (r[9] or "").strip().lower()
+        is_phone_uc = mn_low in ("phonenumber", "phone_number", "phone") or mt_low in ("phonenumber", "phone_number", "phone")
+        src_file = str(r[23] or "")
+
+        # ★ API 동기화 direction='INBOUND' 오적재 보정:
+        # 1) 전화 건인데 standard_meet에 발신(is_inbound=0)만 있고 수신이 없는 경우 -> OUTBOUND로 재분류
+        # 2) standard_meet 미적재 API 전화 건 중 메모가 명백한 당사 발신('안내차연락' 등)인 경우 -> OUTBOUND로 재분류
+        is_reclassified_outbound = False
+        if is_phone_uc and uc_id in outbound_only_uc_ids:
+            is_reclassified_outbound = True
+        elif is_phone_uc and src_file.startswith("API:") and uc_id not in meet_by_uc:
+            desc_n = _norm(f"{r[18] or ''} {r[19] or ''} {r[11] or ''}")
+            if any(k in desc_n for k in API_OUTBOUND_TEXT_KW):
+                is_reclassified_outbound = True
+
+        if is_reclassified_outbound:
+            t_n = _norm(f"{r[3] or ''} {r[11] or ''}")
+            is_missed_or_msg = any(k in t_n for k in ("부재", "문자", "회신요청", "통화가능", "연락안됨", "안받"))
+            raw_uc_outbounds.append({
+                "uc_id": uc_id,
+                "dt": dt,
+                "user_id": uid,
+                "is_answered": 0 if is_missed_or_msg else 1,
+            })
+            continue
         meets = meet_by_uc.get(uc_id, [])
         from_num = ""
         is_missed = False
