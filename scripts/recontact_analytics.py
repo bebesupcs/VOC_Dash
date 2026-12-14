@@ -76,6 +76,11 @@ SIMPLE_CALLBACK_KW = [
     "확인예정", "재연락예정", "재안내예정", "다시연락", "추후안내", "추후연락",
     "확인해보고", "확인하고연락", "유관부서확인", "유관부서전달"
 ]
+POLITE_CLOSING_ONLY = {
+    "감사", "감사합니다", "네감사합니다", "네감사해요", "감사해요", "고맙습니다", "고마워요",
+    "알겠습니다", "네알겠습니다", "기다려보겠습니다", "답변스티커전송", "스티커전송",
+    "수고하세요", "네", "넵", "네네", "확인했습니다", "확인하였습니다"
+}
 
 
 def _norm(text):
@@ -190,9 +195,15 @@ def _classify_pair(prev, curr, diff_hours=0.0, has_recent_missed_outbound=False)
         or any(k in prev_n for k in BOT_IVR_PREV_KW)
         or "분리출고음성안내" in curr_n
         or curr_issue_n in ("유선상담완료", "유선안내완료", "유선상담진행")
-        or (diff_hours <= 0.5 and ("유선재인입" in curr_n or prev_n == "상담종료"))
+        or (diff_hours <= 0.5 and ("유선재인입" in curr_n or prev_n in ("상담종료", "유선상담완료", "유선안내완료", "유선안내", "유선상담진행")))
     ):
         return "bot_ivr_handoff", "", False
+
+    # 2-2. 단순 감사·스티커 종결 응답 & 0.0h 빈 중복 로그
+    if curr_issue_n in POLITE_CLOSING_ONLY:
+        return "excluded_normal", "단순 감사·종결 응답", False
+    if diff_hours <= 0.05 and not prev_tags_n and not curr_tags_n and not prev_n and not curr_n:
+        return "excluded_normal", "시스템 중복 로그", False
 
     # 3. 정상 진행 제외 ①: 사진·송장·자료 요청 회신 & 워크플로우 정보수집 폼
     if any(k in prev_n for k in INFO_PHOTO_PREV_KW):
