@@ -90,7 +90,7 @@ def assign_survey_key_to_user(user_id: str, headers: dict = None) -> dict:
     hdr = headers or _get_api_headers()
     url = f"{API_BASE_URL}/users/{uid}"
     body = {"profile": {"survey_key": key}}
-    r = requests.put(url, headers=hdr, json=body, timeout=10)
+    r = requests.patch(url, headers=hdr, json=body, timeout=10)
     if r.status_code in (200, 201):
         return {"ok": True, "userId": uid, "survey_key": key}
     return {"ok": False, "userId": uid, "status": r.status_code, "error": r.text[:200]}
