@@ -12,10 +12,15 @@ kpi_2027_analytics.py
 """
 
 import glob
+import io
 import os
 import re
 import sqlite3
+import urllib.request
 from collections import defaultdict
+
+CSAT_SHEET_ID = "1cktadhpuKUt_biWr1uUVpx0hAoInBHSMW8URhKAGfpc"
+CSAT_SHEET_XLSX_URL = f"https://docs.google.com/spreadsheets/d/{CSAT_SHEET_ID}/export?format=xlsx"
 
 try:
     import openpyxl
@@ -133,17 +138,78 @@ def _norm_week_key(yr, wk):
     return s
 
 
+def _fetch_csat_google_sheet():
+    """구글 시트([CX팀] 상담만족도조사 -> 만족도 탭) 실시간 다운로드"""
+    if openpyxl is None:
+        return []
+    try:
+        req = urllib.request.Request(CSAT_SHEET_XLSX_URL, headers={"User-Agent": "Mozilla/5.0"})
+        raw = urllib.request.urlopen(req, timeout=15).read()
+        wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+        ws = wb["만족도"] if "만족도" in wb.sheetnames else wb.active
+        out = []
+        for r in ws.iter_rows(min_row=2, values_only=True):
+            if not r or (r[0] is None and r[2] is None):
+                continue
+            dt_v, mgr, score, cid, reason, fault, yr, mo = (list(r) + [None] * 8)[:8]
+            if score is None:
+                continue
+            reason_s = str(reason or "").strip()
+            if "테스트" in reason_s or "test" in reason_s.lower():
+                continue
+            dt_str = str(dt_v)[:10] if dt_v else ""
+            if len(dt_str) < 10 and yr and mo:
+                dt_str = f"{int(yr):04d}-{int(mo):02d}-01"
+            ym = dt_str[:7] if len(dt_str) >= 7 else ""
+            if not ym or ym < "2025-01":
+                continue
+            out.append(
+                {
+                    "date": dt_str,
+                    "ym": ym,
+                    "manager": str(mgr or "").strip(),
+                    "score": float(score),
+                    "chat_id": str(cid or "").strip(),
+                    "reason": reason_s,
+                    "fault": str(fault or "").strip(),
+                }
+            )
+        wb.close()
+        return out
+    except Exception as e:
+        print(f"  ⚠️ CSAT 구글 시트 실시간 동기화 실패(DB 단독 사용): {e}")
+        return []
+
+
 def _compute_csat_and_ai_from_db(conn):
     cur = conn.cursor()
 
-    # Map chat_id -> normalized YYYY-Wxx week key for raw Excel week mapping
-    cur.execute("SELECT id, substr(managedAt, 1, 4), week FROM userchat WHERE managedAt >= '2025-01-01'")
+    # Map chat_id -> normalized YYYY-Wxx week key & metadata for sheet enrichment
+    cur.execute(
+        """
+        SELECT u.id, substr(u.managedAt, 1, 4), u.week, u.tags, u.tag_a, u.mediumName, COALESCE(m.name, u.assigneeId, '')
+        FROM userchat u
+        LEFT JOIN manager m ON u.assigneeId = m.id
+        WHERE u.managedAt >= '2025-01-01'
+        """
+    )
     chat_week_map = {}
-    for cid, yr, wk in cur.fetchall():
-        if cid and wk:
-            chat_week_map[cid] = _norm_week_key(yr, wk)
+    chat_meta_map = {}
+    for cid, yr, wk, tags, tag_a, med, mgr in cur.fetchall():
+        if not cid:
+            continue
+        wkey = _norm_week_key(yr, wk) if wk else ""
+        if wkey:
+            chat_week_map[cid] = wkey
+        chat_meta_map[cid] = {
+            "week": wkey,
+            "tags": tags or "",
+            "tag_a": tag_a or "",
+            "med": (med or "").lower(),
+            "mgr": mgr or "",
+        }
 
-    # 1. CSAT by month & by week
+    # 1. CSAT by month & by week (DB + Google Sheet 자동 병합, chat_id 기준 중복 제거)
     csat_by_month = defaultdict(_empty_csat)
     csat_by_week = defaultdict(_empty_csat)
 
@@ -170,6 +236,39 @@ def _compute_csat_and_ai_from_db(conn):
             csat_by_week[wkey]["agent_handled"] += ag
             csat_by_week[wkey]["chat_agent"] += ca
 
+    # Fetch Google Sheet rows first (authoritative for reason/fault/manual additions)
+    sheet_rows = _fetch_csat_google_sheet()
+    merged_records = []
+    seen_cids = set()
+
+    for sr in sheet_rows:
+        cid = sr["chat_id"]
+        if cid:
+            if cid in seen_cids:
+                continue
+            seen_cids.add(cid)
+        meta = chat_meta_map.get(cid, {})
+        tags_s = meta.get("tags", "")
+        if "테스트" in tags_s:
+            continue
+        merged_records.append(
+            {
+                "chat_id": cid,
+                "date": sr["date"],
+                "ym": sr["ym"],
+                "week": meta.get("week", ""),
+                "score": sr["score"],
+                "tags": tags_s,
+                "tag_a": meta.get("tag_a", ""),
+                "med": meta.get("med", ""),
+                "manager": sr["manager"] or meta.get("mgr", ""),
+                "reason": sr["reason"],
+                "fault": sr["fault"],
+                "source": "sheet",
+            }
+        )
+
+    # Supplement with DB profile_csat rows not yet in Google Sheet
     cur.execute(
         """
         SELECT u.id, substr(u.managedAt, 1, 10) as dt, substr(u.managedAt, 1, 7) as ym,
@@ -181,19 +280,41 @@ def _compute_csat_and_ai_from_db(conn):
         ORDER BY u.managedAt DESC
         """
     )
-    low_items = []
     for cid, dt, ym, yr, wk, score, tags, tag_a, med, mgr in cur.fetchall():
-        if not ym or score is None:
+        if not ym or score is None or (cid and cid in seen_cids):
             continue
         tags_s = tags or ""
         if "테스트" in tags_s:
             continue
-        sc = float(score)
-        sc_int = str(max(1, min(5, int(round(sc)))))
-        is_claim = ("클레임" in tags_s) or ("불만" in tags_s) or ("클레임" in (tag_a or ""))
-        wkey = _norm_week_key(yr, wk)
+        if cid:
+            seen_cids.add(cid)
+        merged_records.append(
+            {
+                "chat_id": cid or "",
+                "date": dt or "",
+                "ym": ym,
+                "week": _norm_week_key(yr, wk),
+                "score": float(score),
+                "tags": tags_s,
+                "tag_a": tag_a or "",
+                "med": (med or "").lower(),
+                "manager": mgr or "",
+                "reason": "",
+                "fault": "-",
+                "source": "db",
+            }
+        )
 
-        targets = [csat_by_month[ym]]
+    merged_records.sort(key=lambda x: x["date"], reverse=True)
+    low_items = []
+    for rec in merged_records:
+        sc = float(rec["score"])
+        sc_int = str(max(1, min(5, int(round(sc)))))
+        tags_s = rec["tags"]
+        is_claim = ("클레임" in tags_s) or ("불만" in tags_s) or ("클레임" in rec["tag_a"])
+        wkey = rec["week"]
+
+        targets = [csat_by_month[rec["ym"]]]
         if wkey:
             targets.append(csat_by_week[wkey])
         for d in targets:
@@ -213,18 +334,20 @@ def _compute_csat_and_ai_from_db(conn):
                 if sc >= 4.0:
                     d["simple_sat45"] += 1
 
-        if sc <= 3.0 and len(low_items) < 40:
-            ch = "전화" if (med or "").lower() == "phonenumber" else ("네이버톡톡" if (med or "").lower() == "appnavertalk" else "채팅")
+        if sc <= 3.0 and len(low_items) < 50:
+            ch = "전화" if rec["med"] == "phonenumber" else ("네이버톡톡" if rec["med"] == "appnavertalk" else "채팅")
             low_items.append(
                 {
-                    "date": dt,
-                    "ym": ym,
+                    "date": rec["date"],
+                    "ym": rec["ym"],
                     "week": wkey,
-                    "chat_id": cid,
+                    "chat_id": rec["chat_id"],
                     "score": int(round(sc)),
                     "channel": ch,
                     "type": "클레임" if is_claim else "단순",
-                    "manager": mgr,
+                    "manager": rec["manager"],
+                    "reason": rec["reason"],
+                    "fault": rec["fault"],
                     "tags": tags_s[:60],
                 }
             )

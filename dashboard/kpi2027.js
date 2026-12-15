@@ -324,11 +324,11 @@
             </div>
           </div>
 
-          <!-- KPI 5: AI 상담 운영 -->
+          <!-- KPI 4: AI 상담 운영 -->
           <div class="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-md">KPI 5 · 가중치 10%</span>
+                <span class="text-xs font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-md">KPI 4 · 가중치 10%</span>
                 ${statusBadge(aiOk)}
               </div>
               <div class="text-sm font-bold text-zinc-900 mt-2">🤖 AI 상담 운영 & 품질</div>
@@ -344,7 +344,91 @@
           </div>
         </div>
 
-        <!-- 섹션 1: KPI #2 (24시간 내 최초 유효 답변율 — 안 A/B 토글) -->
+        <!-- 섹션 1: KPI 1 (상담 후 고객만족도 CSAT 상세) -->
+        <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-bold text-zinc-900">⭐ [KPI 1] 상담 후 고객만족도 (CSAT) 상세 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(ctx.label)})</span></h3>
+              <p class="text-xs text-zinc-500 mt-0.5">구글 시트(<code>[CX팀] 상담만족도조사</code>) + DB 자동 병합 · 목표: <b>만족률(4~5점) 85% / 평균 4.3점+</b></p>
+            </div>
+            <div class="text-xs text-zinc-500">
+              기간 응답률: <b>${csat.resp_rate !== null ? csat.resp_rate + "%" : "-"}</b> (${fmtNum(csat.resp)} / ${fmtNum(csat.agent_handled)}건)
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div class="lg:col-span-5 space-y-2.5">
+              <div class="grid grid-cols-2 gap-2.5">
+                <div class="rounded-xl bg-sky-50/70 border border-sky-100 p-3">
+                  <div class="text-[11px] text-sky-800 font-semibold">🔵 단순 문의 CSAT</div>
+                  <div class="text-lg font-extrabold text-sky-900 tnum mt-0.5">${csat.simple_rate !== null ? csat.simple_rate + "%" : "-"}</div>
+                  <div class="text-[10px] text-sky-700">응답 ${fmtNum(csat.simple_resp)}건 · 평균 ${csat.simple_resp ? (csat.simple_sum / csat.simple_resp).toFixed(2) : "-"}점</div>
+                </div>
+                <div class="rounded-xl bg-rose-50/70 border border-rose-100 p-3">
+                  <div class="text-[11px] text-rose-800 font-semibold">🔴 클레임 CSAT</div>
+                  <div class="text-lg font-extrabold text-rose-900 tnum mt-0.5">${csat.claim_rate !== null ? csat.claim_rate + "%" : "-"}</div>
+                  <div class="text-[10px] text-rose-700">응답 ${fmtNum(csat.claim_resp)}건 · 평균 ${csat.claim_resp ? (csat.claim_sum / csat.claim_resp).toFixed(2) : "-"}점</div>
+                </div>
+              </div>
+              <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3 space-y-1.5">
+                <div class="text-[11px] font-semibold text-zinc-600 mb-1">점수 분포 (1~5점)</div>
+                ${["5", "4", "3", "2", "1"]
+                  .map((s) => {
+                    const c = csat.scores[s] || 0;
+                    const pct = csat.resp ? Math.round((c / csat.resp) * 100) : 0;
+                    const barColor = Number(s) >= 4 ? "bg-emerald-500" : Number(s) === 3 ? "bg-amber-400" : "bg-rose-500";
+                    return `
+                    <div class="flex items-center gap-2 text-xs">
+                      <span class="w-8 font-semibold text-zinc-600">${s}점</span>
+                      <div class="flex-1 h-2 bg-zinc-200 rounded-full overflow-hidden">
+                        <div class="h-full ${barColor}" style="width:${pct}%"></div>
+                      </div>
+                      <span class="w-16 text-right text-zinc-600 tnum">${c}건 (${pct}%)</span>
+                    </div>`;
+                  })
+                  .join("")}
+              </div>
+            </div>
+
+            <div class="lg:col-span-7">
+              <div class="text-xs font-semibold text-zinc-700 mb-2">🚨 선택 기간 저점(1~3점) 접수 내역</div>
+              <div class="overflow-y-auto max-h-56 border border-zinc-200/70 rounded-xl">
+                <table class="w-full text-xs">
+                  <thead class="bg-zinc-50 text-zinc-500 border-b border-zinc-200 sticky top-0">
+                    <tr>
+                      <th class="py-2 px-2.5 text-left">일자</th>
+                      <th class="py-2 px-2 text-center">점수</th>
+                      <th class="py-2 px-2 text-center">과실</th>
+                      <th class="py-2 px-2 text-left">담당자</th>
+                      <th class="py-2 px-2 text-left">사유 / 상담 태그</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-zinc-100">
+                    ${
+                      lowItems.length
+                        ? lowItems
+                            .slice(0, 15)
+                            .map(
+                              (it) => `
+                          <tr class="hover:bg-zinc-50">
+                            <td class="py-1.5 px-2.5 text-zinc-600 tnum">${esc(it.date)}</td>
+                            <td class="py-1.5 px-2 text-center"><span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">${it.score}점</span></td>
+                            <td class="py-1.5 px-2 text-center font-semibold ${it.fault === "O" ? "text-rose-600" : "text-zinc-400"}">${esc(it.fault || "-")}</td>
+                            <td class="py-1.5 px-2 text-zinc-700">${esc(it.manager || "-")}</td>
+                            <td class="py-1.5 px-2 text-zinc-600 truncate max-w-[220px]">${esc(it.reason || it.tags || "-")}</td>
+                          </tr>`
+                            )
+                            .join("")
+                        : `<tr><td colspan="5" class="py-6 text-center text-zinc-400">선택 기간 저점(1~3점) 내역이 없습니다.</td></tr>`
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 섹션 2: KPI 2 (24시간 내 최초 유효 답변율 — 안 A/B 토글) -->
         <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -401,13 +485,56 @@
           </div>
         </div>
 
-        <!-- 섹션 2: KPI #5 (AI 상담 운영 분석 & 품질) -->
+        <!-- 섹션 3: KPI 3 (동일 사유 7일 내 실질 재문의율 요약) -->
+        <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-bold text-zinc-900">🔁 [KPI 3] 동일 사유 7일 내 실질 재문의율 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(ctx.label)})</span></h3>
+              <p class="text-xs text-zinc-500 mt-0.5">전 채널 통합 (전화·채팅·네이버톡톡) · 목표: <b>1.5% 이하</b> (도전 1.0% 이하)</p>
+            </div>
+            <button type="button" onclick="window.switchView && window.switchView('recontact')" class="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold border border-indigo-200 transition">7. 재인입 분석 상세 보기 →</button>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div class="rounded-xl bg-indigo-50/70 border border-indigo-100 p-3">
+              <div class="text-[11px] text-indigo-800 font-semibold">🎯 실질 재인입율</div>
+              <div class="text-lg font-extrabold text-indigo-900 tnum mt-0.5">${rc.real_rate !== null ? rc.real_rate + "%" : "-"}</div>
+              <div class="text-[10px] text-indigo-700">${fmtNum(rc.real)} / ${fmtNum(rc.denom)}건</div>
+            </div>
+            <div class="rounded-xl bg-rose-50/70 border border-rose-100 p-3">
+              <div class="text-[11px] text-rose-800 font-semibold">🔴 클레임 재인입</div>
+              <div class="text-lg font-bold text-rose-900 tnum mt-0.5">${rc.claim_rate !== null ? rc.claim_rate + "%" : "-"}</div>
+              <div class="text-[10px] text-rose-700">${fmtNum(rc.claim)}건 (목표 월 2건 이하)</div>
+            </div>
+            <div class="rounded-xl bg-sky-50/70 border border-sky-100 p-3">
+              <div class="text-[11px] text-sky-800 font-semibold">🔵 단순 문의 재인입</div>
+              <div class="text-lg font-bold text-sky-900 tnum mt-0.5">${fmtPct(rc.simple, rc.denom, 2)}</div>
+              <div class="text-[10px] text-sky-700">${fmtNum(rc.simple)}건</div>
+            </div>
+            <div class="rounded-xl bg-amber-50/70 border border-amber-100 p-3">
+              <div class="text-[11px] text-amber-800 font-semibold">⚠️ 확인약속 미발신</div>
+              <div class="text-lg font-bold text-amber-900 tnum mt-0.5">${fmtNum(rc.promise_no_ob)}건</div>
+              <div class="text-[10px] text-amber-700">목표 월 1건 이하</div>
+            </div>
+            <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
+              <div class="text-[11px] text-zinc-500 font-medium">📞 부재·시간외</div>
+              <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${fmtPct(rc.missed, rc.denom, 2)}</div>
+              <div class="text-[10px] text-zinc-500">${fmtNum(rc.missed)}건 (목표 8.0% 이하)</div>
+            </div>
+            <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
+              <div class="text-[11px] text-zinc-500 font-medium">🤖 AI·IVR 이관</div>
+              <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${fmtPct(rc.bot, rc.denom, 2)}</div>
+              <div class="text-[10px] text-zinc-500">${fmtNum(rc.bot)}건 (목표 2.0% 이하)</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 섹션 4: KPI 4 (AI 상담 운영 분석 & 품질) -->
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div class="lg:col-span-7 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 class="text-base font-bold text-zinc-900">🤖 [KPI 5] AI(ALF) 자체 처리율 & 답변 품질 추이 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
-                <p class="text-xs text-zinc-500 mt-0.5">목표: <b>AI 답변 품질 통과율(alfCxScore 4+) 85%+</b> · <b>자체 처리율 45%+</b></p>
+                <h3 class="text-base font-bold text-zinc-900">🤖 [KPI 4 · AI] AI(ALF) 자체 처리율 & 답변 품질 추이 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
+                <p class="text-xs text-zinc-500 mt-0.5">목표: <b>AI 답변 품질 통과율(alfCxScore ≥ 4.0) 85%+</b> · <b>자체 처리율 45%+</b></p>
               </div>
             </div>
             <div class="grid grid-cols-3 gap-3">
@@ -464,90 +591,6 @@
                   }
                 </tbody>
               </table>
-            </div>
-          </div>
-        </div>
-
-        <!-- 섹션 3: KPI #1 (상담 후 고객만족도 CSAT 상세) -->
-        <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 class="text-base font-bold text-zinc-900">⭐ [KPI 1] 상담 후 고객만족도 (CSAT) 상세 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(ctx.label)})</span></h3>
-              <p class="text-xs text-zinc-500 mt-0.5">목표: <b>만족률 85% / 평균 4.3점+</b> (1Q 기준선 측정 확정 · 월 유효 표본 100건+ 목표)</p>
-            </div>
-            <div class="text-xs text-zinc-500">
-              기간 응답률: <b>${csat.resp_rate !== null ? csat.resp_rate + "%" : "-"}</b> (${fmtNum(csat.resp)} / ${fmtNum(csat.agent_handled)}건)
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div class="lg:col-span-5 space-y-2.5">
-              <div class="grid grid-cols-2 gap-2.5">
-                <div class="rounded-xl bg-sky-50/70 border border-sky-100 p-3">
-                  <div class="text-[11px] text-sky-800 font-semibold">🔵 단순 문의 CSAT</div>
-                  <div class="text-lg font-extrabold text-sky-900 tnum mt-0.5">${csat.simple_rate !== null ? csat.simple_rate + "%" : "-"}</div>
-                  <div class="text-[10px] text-sky-700">응답 ${fmtNum(csat.simple_resp)}건 · 평균 ${csat.simple_resp ? (csat.simple_sum / csat.simple_resp).toFixed(2) : "-"}점</div>
-                </div>
-                <div class="rounded-xl bg-rose-50/70 border border-rose-100 p-3">
-                  <div class="text-[11px] text-rose-800 font-semibold">🔴 클레임 CSAT</div>
-                  <div class="text-lg font-extrabold text-rose-900 tnum mt-0.5">${csat.claim_rate !== null ? csat.claim_rate + "%" : "-"}</div>
-                  <div class="text-[10px] text-rose-700">응답 ${fmtNum(csat.claim_resp)}건 · 평균 ${csat.claim_resp ? (csat.claim_sum / csat.claim_resp).toFixed(2) : "-"}점</div>
-                </div>
-              </div>
-              <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3 space-y-1.5">
-                <div class="text-[11px] font-semibold text-zinc-600 mb-1">점수 분포 (1~5점)</div>
-                ${["5", "4", "3", "2", "1"]
-                  .map((s) => {
-                    const c = csat.scores[s] || 0;
-                    const pct = csat.resp ? Math.round((c / csat.resp) * 100) : 0;
-                    const barColor = Number(s) >= 4 ? "bg-emerald-500" : Number(s) === 3 ? "bg-amber-400" : "bg-rose-500";
-                    return `
-                    <div class="flex items-center gap-2 text-xs">
-                      <span class="w-8 font-semibold text-zinc-600">${s}점</span>
-                      <div class="flex-1 h-2 bg-zinc-200 rounded-full overflow-hidden">
-                        <div class="h-full ${barColor}" style="width:${pct}%"></div>
-                      </div>
-                      <span class="w-16 text-right text-zinc-600 tnum">${c}건 (${pct}%)</span>
-                    </div>`;
-                  })
-                  .join("")}
-              </div>
-            </div>
-
-            <div class="lg:col-span-7">
-              <div class="text-xs font-semibold text-zinc-700 mb-2">🚨 선택 기간 저점(1~3점) 접수 내역</div>
-              <div class="overflow-y-auto max-h-56 border border-zinc-200/70 rounded-xl">
-                <table class="w-full text-xs">
-                  <thead class="bg-zinc-50 text-zinc-500 border-b border-zinc-200 sticky top-0">
-                    <tr>
-                      <th class="py-2 px-2.5 text-left">일자</th>
-                      <th class="py-2 px-2 text-center">점수</th>
-                      <th class="py-2 px-2 text-center">구분</th>
-                      <th class="py-2 px-2 text-left">담당자</th>
-                      <th class="py-2 px-2 text-left">상담 태그</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-zinc-100">
-                    ${
-                      lowItems.length
-                        ? lowItems
-                            .slice(0, 12)
-                            .map(
-                              (it) => `
-                          <tr class="hover:bg-zinc-50">
-                            <td class="py-1.5 px-2.5 text-zinc-600 tnum">${esc(it.date)}</td>
-                            <td class="py-1.5 px-2 text-center"><span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">${it.score}점</span></td>
-                            <td class="py-1.5 px-2 text-center text-zinc-600">${esc(it.type)}</td>
-                            <td class="py-1.5 px-2 text-zinc-700">${esc(it.manager || "-")}</td>
-                            <td class="py-1.5 px-2 text-zinc-600 truncate max-w-[200px]">${esc(it.tags || "-")}</td>
-                          </tr>`
-                            )
-                            .join("")
-                        : `<tr><td colspan="5" class="py-6 text-center text-zinc-400">선택 기간 저점(1~3점) 내역이 없습니다.</td></tr>`
-                    }
-                  </tbody>
-                </table>
-              </div>
             </div>
           </div>
         </div>
