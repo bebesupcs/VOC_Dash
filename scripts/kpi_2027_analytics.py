@@ -139,41 +139,98 @@ def _norm_week_key(yr, wk):
 
 
 def _fetch_csat_google_sheet():
-    """구글 시트([CX팀] 상담만족도조사 -> 만족도 탭) 실시간 다운로드"""
+    """구글 시트([CX팀] 상담만족도조사 -> 만족도 탭 + Tally응답 탭) 실시간 다운로드"""
     if openpyxl is None:
         return []
     try:
         req = urllib.request.Request(CSAT_SHEET_XLSX_URL, headers={"User-Agent": "Mozilla/5.0"})
         raw = urllib.request.urlopen(req, timeout=15).read()
         wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
-        ws = wb["만족도"] if "만족도" in wb.sheetnames else wb.active
         out = []
-        for r in ws.iter_rows(min_row=2, values_only=True):
-            if not r or (r[0] is None and r[2] is None):
-                continue
-            dt_v, mgr, score, cid, reason, fault, yr, mo = (list(r) + [None] * 8)[:8]
-            if score is None:
-                continue
-            reason_s = str(reason or "").strip()
-            if "테스트" in reason_s or "test" in reason_s.lower():
-                continue
-            dt_str = str(dt_v)[:10] if dt_v else ""
-            if len(dt_str) < 10 and yr and mo:
-                dt_str = f"{int(yr):04d}-{int(mo):02d}-01"
-            ym = dt_str[:7] if len(dt_str) >= 7 else ""
-            if not ym or ym < "2025-01":
-                continue
-            out.append(
-                {
-                    "date": dt_str,
-                    "ym": ym,
-                    "manager": str(mgr or "").strip(),
-                    "score": float(score),
-                    "chat_id": str(cid or "").strip(),
-                    "reason": reason_s,
-                    "fault": str(fault or "").strip(),
-                }
-            )
+
+        # 1) 기존 '만족도' 탭
+        if "만족도" in wb.sheetnames:
+            ws = wb["만족도"]
+            for r in ws.iter_rows(min_row=2, values_only=True):
+                if not r or (r[0] is None and r[2] is None):
+                    continue
+                dt_v, mgr, score, cid, reason, fault, yr, mo = (list(r) + [None] * 8)[:8]
+                if score is None:
+                    continue
+                try:
+                    sc_val = float(score)
+                except Exception:
+                    continue
+                reason_s = str(reason or "").strip()
+                if "테스트" in reason_s or "test" in reason_s.lower():
+                    continue
+                dt_str = str(dt_v)[:10] if dt_v else ""
+                if len(dt_str) < 10 and yr and mo:
+                    dt_str = f"{int(yr):04d}-{int(mo):02d}-01"
+                ym = dt_str[:7] if len(dt_str) >= 7 else ""
+                if not ym or ym < "2025-01":
+                    continue
+                out.append(
+                    {
+                        "date": dt_str,
+                        "ym": ym,
+                        "manager": str(mgr or "").strip(),
+                        "score": sc_val,
+                        "chat_id": str(cid or "").strip(),
+                        "reason": reason_s,
+                        "fault": str(fault or "").strip(),
+                        "channel": "",
+                    }
+                )
+
+        # 2) Tally 외부 설문('Tally응답' 탭) 자동 합산
+        if "Tally응답" in wb.sheetnames:
+            ws_t = wb["Tally응답"]
+            it = ws_t.iter_rows(values_only=True)
+            try:
+                header = [str(c).strip() if c is not None else "" for c in next(it)]
+            except StopIteration:
+                header = []
+            if header:
+                idx_sub = next((i for i, h in enumerate(header) if "submitted" in h.lower()), None)
+                idx_ch = next((i for i, h in enumerate(header) if h.lower() == "channel"), None)
+                idx_uid = next((i for i, h in enumerate(header) if h.lower() == "uid"), None)
+                idx_score = next((i for i, h in enumerate(header) if "만족" in h or "rating" in h.lower()), None)
+                idx_bad = next((i for i, h in enumerate(header) if "아쉬" in h), None)
+                idx_cmt = next((i for i, h in enumerate(header) if "의견" in h or "칭찬" in h), None)
+                for r in it:
+                    if not r or idx_score is None or idx_score >= len(r) or r[idx_score] is None:
+                        continue
+                    try:
+                        sc_val = float(r[idx_score])
+                    except Exception:
+                        continue
+                    dt_raw = r[idx_sub] if (idx_sub is not None and idx_sub < len(r)) else None
+                    dt_str = str(dt_raw)[:10] if dt_raw else ""
+                    ym = dt_str[:7] if len(dt_str) >= 7 else ""
+                    if not ym or ym < "2025-01":
+                        continue
+                    ch_s = str(r[idx_ch] or "").strip() if (idx_ch is not None and idx_ch < len(r)) else ""
+                    uid_s = str(r[idx_uid] or "").strip() if (idx_uid is not None and idx_uid < len(r)) else ""
+                    bad_s = str(r[idx_bad] or "").strip() if (idx_bad is not None and idx_bad < len(r)) else ""
+                    cmt_s = str(r[idx_cmt] or "").strip() if (idx_cmt is not None and idx_cmt < len(r)) else ""
+                    reason_parts = [p for p in [bad_s, cmt_s] if p]
+                    reason_s = " / ".join(reason_parts)
+                    if "테스트" in reason_s or "test" in reason_s.lower() or uid_s.lower().startswith("test"):
+                        continue
+                    out.append(
+                        {
+                            "date": dt_str,
+                            "ym": ym,
+                            "manager": f"Tally({ch_s})" if ch_s else "Tally",
+                            "score": sc_val,
+                            "chat_id": uid_s,
+                            "reason": reason_s,
+                            "fault": "-",
+                            "channel": ch_s or "외부링크",
+                        }
+                    )
+
         wb.close()
         return out
     except Exception as e:
@@ -218,8 +275,20 @@ def _compute_csat_and_ai_from_db(conn):
         SELECT substr(managedAt, 1, 7) as ym,
                substr(managedAt, 1, 4) as yr,
                week,
-               SUM(CASE WHEN is_agent_handled = 1 THEN 1 ELSE 0 END) as ag_cnt,
-               SUM(CASE WHEN is_agent_handled = 1 AND (mediumName IS NULL OR TRIM(mediumName) = '') THEN 1 ELSE 0 END) as chat_ag
+               SUM(CASE
+                     WHEN is_agent_handled = 1 THEN 1
+                     WHEN substr(managedAt, 1, 4) = '2025'
+                          AND LOWER(COALESCE(mediumName, '')) != 'phonenumber'
+                          AND assigneeId IS NOT NULL AND TRIM(assigneeId) != ''
+                     THEN 1
+                     ELSE 0
+                   END) as ag_cnt,
+               SUM(CASE
+                     WHEN (is_agent_handled = 1 OR (substr(managedAt, 1, 4) = '2025' AND assigneeId IS NOT NULL AND TRIM(assigneeId) != ''))
+                          AND (mediumName IS NULL OR TRIM(mediumName) = '')
+                     THEN 1
+                     ELSE 0
+                   END) as chat_ag
         FROM userchat
         WHERE managedAt >= '2025-01-01'
         GROUP BY ym, yr, week
