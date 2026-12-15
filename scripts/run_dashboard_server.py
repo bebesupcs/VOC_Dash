@@ -307,6 +307,29 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
         if clean_path in ["/api/sync", "/api/fast_sync"]:
             self.handle_sync_request()
             return
+        elif clean_path == "/api/channeltalk/assign-survey-key":
+            content_length = int(self.headers.get("Content-Length", 0))
+            body_bytes = self.rfile.read(content_length) if content_length > 0 else b""
+            body_data = {}
+            if body_bytes:
+                try:
+                    body_data = json.loads(body_bytes.decode("utf-8"))
+                except Exception:
+                    pass
+            try:
+                import sync_survey_keys as _ssk
+                uid = _ssk.extract_user_id_from_webhook(body_data)
+                if not uid:
+                    res = {"ok": False, "error": "userId not found in webhook payload"}
+                else:
+                    res = _ssk.assign_survey_key_to_user(uid)
+            except Exception as e:
+                res = {"ok": False, "error": str(e)}
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(res, ensure_ascii=False).encode("utf-8"))
+            return
         elif clean_path == "/api/login":
             content_length = int(self.headers.get("Content-Length", 0))
             body_bytes = self.rfile.read(content_length) if content_length > 0 else b""

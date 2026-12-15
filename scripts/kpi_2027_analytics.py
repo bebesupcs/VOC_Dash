@@ -12,6 +12,7 @@ kpi_2027_analytics.py
 """
 
 import glob
+import hashlib
 import io
 import os
 import re
@@ -21,6 +22,14 @@ from collections import defaultdict
 
 CSAT_SHEET_ID = "1cktadhpuKUt_biWr1uUVpx0hAoInBHSMW8URhKAGfpc"
 CSAT_SHEET_XLSX_URL = f"https://docs.google.com/spreadsheets/d/{CSAT_SHEET_ID}/export?format=xlsx"
+SURVEY_KEY_SALT = "bebesup_csat_v1:"
+
+
+def _make_survey_key(user_id):
+    uid = str(user_id or "").strip()
+    if not uid:
+        return ""
+    return hashlib.sha256(f"{SURVEY_KEY_SALT}{uid}".encode("utf-8")).hexdigest()[:8]
 
 try:
     import openpyxl
@@ -262,6 +271,7 @@ def _compute_csat_and_ai_from_db(conn):
     chat_week_map = {}
     chat_meta_map = {}
     user_chats_map = defaultdict(list)
+    survey_key_to_uid = {}
     for cid, dt, yr, wk, tags, tag_a, med, mgr, uid_db in cur.fetchall():
         if not cid:
             continue
@@ -278,6 +288,7 @@ def _compute_csat_and_ai_from_db(conn):
         }
         if uid_db:
             user_chats_map[uid_db].append((dt or "", cid))
+            survey_key_to_uid[_make_survey_key(uid_db)] = uid_db
 
     # Phone number -> recent (date, user_chat_id) from standard_meet for phone Tally matching
     phone_chats_map = defaultdict(list)
@@ -300,13 +311,23 @@ def _compute_csat_and_ai_from_db(conn):
     def _resolve_tally_uid(raw_uid, sub_date):
         if not raw_uid:
             return ""
+        # 1) 8자리 난수키(survey_key) -> userId -> 가장 최근 userchat.id
+        resolved_uid = survey_key_to_uid.get(raw_uid.lower(), "")
+        if resolved_uid and resolved_uid in user_chats_map:
+            for dt, cid in user_chats_map[resolved_uid]:
+                if not sub_date or dt <= sub_date:
+                    return cid
+            return user_chats_map[resolved_uid][0][1]
+        # 2) 직접 chat_id
         if raw_uid in chat_meta_map:
             return raw_uid
+        # 3) 직접 userId
         if raw_uid in user_chats_map:
             for dt, cid in user_chats_map[raw_uid]:
                 if not sub_date or dt <= sub_date:
                     return cid
             return user_chats_map[raw_uid][0][1]
+        # 4) 폴백: 전화번호
         np_ph = _norm_phone(raw_uid)
         if len(np_ph) >= 9 and np_ph in phone_chats_map:
             for dt, cid in phone_chats_map[np_ph]:
