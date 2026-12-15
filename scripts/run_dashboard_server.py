@@ -264,6 +264,27 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
         elif clean_path == "/api/employees":
             self.handle_get_employees()
             return
+        elif clean_path == "/api/channeltalk/survey-lookup":
+            try:
+                from urllib.parse import urlparse, parse_qs
+                qs = parse_qs(urlparse(self.path).query)
+                uid_key = (qs.get("uid") or [""])[0].strip()
+                scripts_dir = str(Path(__file__).resolve().parent)
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                import sync_survey_keys
+                res = sync_survey_keys.lookup_survey_key(uid_key)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(res, ensure_ascii=False).encode("utf-8"))
+            except Exception as e:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False).encode("utf-8"))
+            return
         # 정적 파일(.js, .json, .html, .css) 초고속 GZIP 압축 스트리밍 (54MB -> 5.8MB, 외부 접속 10배 가속)
         accept_encoding = self.headers.get("Accept-Encoding", "")
         if "gzip" in accept_encoding:

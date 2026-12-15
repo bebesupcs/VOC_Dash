@@ -165,6 +165,102 @@ def poll_open_chats_and_assign_keys(limit: int = 50, headers: dict = None) -> di
     return {"ok": True, "checked": len(users), "updated": updated}
 
 
+def _label_channel(med_raw: str, tags_list=None) -> str:
+    m = str(med_raw or "").lower()
+    if "phone" in m or "meet" in m or "call" in m:
+        return "전화"
+    if "naver" in m:
+        return "네이버톡톡"
+    if "kakao" in m:
+        return "카카오톡"
+    if m in ("native", "desk", "web", "app", ""):
+        tags_s = ",".join(tags_list or [])
+        if "전화" in tags_s or "Call-Chat" in tags_s:
+            return "전화"
+        return "채팅" if m else "상담"
+    return med_raw
+
+
+def lookup_survey_key(uid_key: str, db_path: str = None) -> dict:
+    """
+    8자리 난수키(uid) -> 채널톡 실시간 API(최근 종료/진행 상담) + 로컬 DB 폴백으로
+    채널 / 담당자 / 상담 태그 / 상담 원문 링크를 즉시 반환.
+    """
+    key = str(uid_key or "").strip().lower()
+    if not key:
+        return {"ok": False, "error": "empty uid"}
+
+    # 1) 채널톡 Open API 실시간 조회 (방금 종료된 상담도 1초 만에 매칭)
+    try:
+        hdr = _get_api_headers()
+        for state in ("closed", "opened"):
+            r = requests.get(f"{API_BASE_URL}/user-chats?state={state}&limit=50", headers=hdr, timeout=10)
+            if r.status_code != 200:
+                continue
+            data = r.json()
+            mgr_map = {str(m.get("id")): (m.get("name") or "") for m in (data.get("managers") or [])}
+            for uc in (data.get("userChats") or []):
+                u_id = str(uc.get("userId") or "").strip()
+                if u_id and make_survey_key(u_id) == key:
+                    cid = str(uc.get("id") or "")
+                    aid = str(uc.get("assigneeId") or "")
+                    tags = uc.get("tags") or []
+                    med = uc.get("mediumName") or uc.get("mediumType") or ""
+                    return {
+                        "ok": True,
+                        "uid": key,
+                        "chat_id": cid,
+                        "channel": _label_channel(med, tags),
+                        "manager": mgr_map.get(aid, aid),
+                        "tags": ", ".join(tags),
+                        "url": f"https://channel.works/bebesup/user-chats/{cid}" if cid else "",
+                    }
+    except Exception:
+        pass
+
+    # 2) 로컬 SQLite DB 폴백 (과거 상담 매칭)
+    cand_dbs = [
+        db_path,
+        "/data/db/channeltalk_voc.db",
+        r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\db\channeltalk_voc.db",
+        r"D:\VOC_SHARE\11. VOC, CCM 자료 등\1. VOC 불만접수현황\db\channeltalk_voc.db",
+        r"C:\Users\hshwa\AppData\Local\Temp\channeltalk_voc_local.db",
+    ]
+    for p in cand_dbs:
+        if not p or not os.path.exists(p):
+            continue
+        try:
+            conn = sqlite3.connect(p)
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT u.id, u.userId, u.tags, u.mediumName, COALESCE(m.name, u.assigneeId, '')
+                FROM userchat u
+                LEFT JOIN manager m ON u.assigneeId = m.id
+                WHERE u.userId IS NOT NULL AND u.managedAt >= '2025-01-01'
+                ORDER BY u.managedAt DESC
+                """
+            )
+            for cid, u_id, tags_s, med, mgr in cur.fetchall():
+                if u_id and make_survey_key(u_id) == key:
+                    conn.close()
+                    tags_list = [t.strip() for t in str(tags_s or "").split(",") if t.strip()]
+                    return {
+                        "ok": True,
+                        "uid": key,
+                        "chat_id": cid,
+                        "channel": _label_channel(med, tags_list),
+                        "manager": mgr or "",
+                        "tags": str(tags_s or ""),
+                        "url": f"https://channel.works/bebesup/user-chats/{cid}" if cid else "",
+                    }
+            conn.close()
+        except Exception:
+            continue
+
+    return {"ok": False, "uid": key, "error": "not_found"}
+
+
 if __name__ == "__main__":
     import argparse
 
