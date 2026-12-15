@@ -260,12 +260,12 @@
             <p class="text-xs text-zinc-500 mt-1">좌측 기간 필터(주간·월간·분기·연간)에 따라 CX팀 5대 KPI 실측 현황과 목표 달성 여부를 실시간으로 확인합니다.</p>
           </div>
           <div class="flex items-center gap-2 text-xs">
-            <span class="px-2.5 py-1 rounded-lg bg-zinc-100 text-zinc-700 font-medium">가중치 합계: <b>100%</b> (30·20·20·20·10)</span>
+            <span class="px-2.5 py-1 rounded-lg bg-zinc-100 text-zinc-700 font-medium">핵심 KPI 4종 (가중치 30·20·20·10%)</span>
           </div>
         </div>
 
-        <!-- 5대 KPI 종합 스코어카드 -->
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
+        <!-- 4대 KPI 종합 스코어카드 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           <!-- KPI 1: CSAT -->
           <div class="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col justify-between">
             <div>
@@ -276,7 +276,7 @@
               <div class="text-sm font-bold text-zinc-900 mt-2">⭐ 상담 후 고객만족도 CSAT</div>
               <div class="mt-2 flex items-baseline gap-2">
                 <span class="text-2xl font-extrabold text-zinc-900 tnum">${csat.sat_rate !== null ? csat.sat_rate + "%" : "-"}</span>
-                <span class="text-xs font-semibold text-zinc-500">${csat.avg_score !== null ? csat.avg_score + "점 / 5" : ""}</span>
+                <span class="text-xs font-semibold text-zinc-500">${csat.avg_score !== null ? csat.avg_score + "점 / 5 (4~5점 비율)" : ""}</span>
               </div>
               <div class="text-[11px] text-zinc-500 mt-1">목표: <b>85% / 4.3점+</b> · 응답 <b>${fmtNum(csat.resp)}건</b></div>
             </div>
@@ -324,22 +324,6 @@
             </div>
           </div>
 
-          <!-- KPI 4: 품질 이슈 후속 조치 (준비중) -->
-          <div class="bg-zinc-50/80 rounded-2xl border border-dashed border-zinc-300 p-4 flex flex-col justify-between">
-            <div>
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold text-zinc-600 bg-zinc-200/70 px-2 py-0.5 rounded-md">KPI 4 · 가중치 20%</span>
-                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-zinc-200 text-zinc-600">정의 예정</span>
-              </div>
-              <div class="text-sm font-bold text-zinc-700 mt-2">🛡️ 품질 이슈 후속 조치·검증</div>
-              <div class="mt-2 text-lg font-bold text-zinc-400">추후 연동 예정</div>
-              <div class="text-[11px] text-zinc-500 mt-1">검증 기한 도래 이슈 중 사전 정의 방식으로 효과 확인 비율</div>
-            </div>
-            <div class="mt-3 pt-2.5 border-t border-zinc-200/70 text-[11px] text-zinc-400">
-              출처: 품질이슈 관리문서
-            </div>
-          </div>
-
           <!-- KPI 5: AI 상담 운영 -->
           <div class="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col justify-between">
             <div>
@@ -350,7 +334,7 @@
               <div class="text-sm font-bold text-zinc-900 mt-2">🤖 AI 상담 운영 & 품질</div>
               <div class="mt-2 flex items-baseline gap-2">
                 <span class="text-2xl font-extrabold text-violet-700 tnum">${ai.cx_pass_rate !== null ? ai.cx_pass_rate + "%" : (ai.self_rate !== null ? ai.self_rate + "%" : "-")}</span>
-                <span class="text-[11px] font-semibold text-zinc-500">${ai.cx_pass_rate !== null ? "품질통과" : "자체처리"}</span>
+                <span class="text-[11px] font-semibold text-zinc-500">${ai.cx_pass_rate !== null ? "alfCxScore 4.0+" : "자체처리"}</span>
               </div>
               <div class="text-[11px] text-zinc-500 mt-1">목표: <b>품질 85%+</b> / <b>자체처리 45%+</b></div>
             </div>
