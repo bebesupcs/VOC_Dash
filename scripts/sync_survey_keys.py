@@ -9,12 +9,15 @@ Tally 설문 응답(uid)을 채널톡 userId / userchat.id와 100% 역매칭하�
 - 채널톡 워크플로우 [다른 서비스로 메시지 보내기] 웹훅 + 정기 일괄 백필 양쪽 모두 지원
 """
 
+import csv
 import hashlib
+import io
 import json
 import os
 import sqlite3
 import sys
 import time
+import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -24,6 +27,8 @@ API_BASE_URL = "https://api.channel.io/open/v5"
 SURVEY_KEY_SALT = "bebesup_csat_v1:"
 TALLY_FORM_BASE_URL = "https://tally.so/r/M1AWeX?uid="
 SURVEY_SENT_TAG = "설문발송완료"
+TALLY_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1cktadhpuKUt_biWr1uUVpx0hAoInBHSMW8URhKAGfpc/export?format=csv&gid=1329801918"
+CSAT_TEAMCHAT_GROUP_ID = "477159"
 
 
 def _get_tag_log_path() -> Path:
@@ -366,6 +371,105 @@ def track_and_expire_survey_sent_tags(expire_days: int = 30, limit: int = 50, he
         "expired_removed": expired_removed,
         "log_path": str(log_path),
     }
+
+
+def _get_notified_log_path() -> Path:
+    return _get_tag_log_path().parent / "tally_notified_ids.json"
+
+
+def send_teamchat_message(group_id: str, text: str, bot_name: str = "베베숲", headers: dict = None) -> dict:
+    """채널톡 팀챗 그룹(예: 만족도조사 477159)에 봇 메시지 발송"""
+    hdr = headers or _get_api_headers()
+    url = f"{API_BASE_URL}/groups/{group_id}/messages"
+    params = {"botName": bot_name} if bot_name else {}
+    body = {"blocks": [{"type": "text", "value": text}]}
+    r = requests.post(url, headers=hdr, params=params, json=body, timeout=10)
+    if r.status_code in (200, 201):
+        return {"ok": True}
+    return {"ok": False, "status": r.status_code, "error": r.text[:200]}
+
+
+def poll_tally_sheet_and_notify_teamchat(group_id: str = CSAT_TEAMCHAT_GROUP_ID, headers: dict = None) -> dict:
+    """
+    구글 시트 'Tally응답' 탭의 신규 응답을 감지해 채널톡 '만족도조사' 팀챗으로
+    점수·채널·담당자·의견·상담 원문 링크를 자동 알림 발송.
+    """
+    hdr = headers or _get_api_headers()
+    log_path = _get_notified_log_path()
+    try:
+        notified = set(json.loads(log_path.read_text(encoding="utf-8"))) if log_path.exists() else set()
+    except Exception:
+        notified = set()
+
+    try:
+        req = urllib.request.Request(TALLY_SHEET_CSV_URL, headers={"User-Agent": "Mozilla/5.0"})
+        raw = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", errors="ignore")
+        rows = list(csv.reader(io.StringIO(raw)))
+    except Exception as e:
+        return {"ok": False, "error": str(e), "sent": 0}
+
+    if len(rows) < 2:
+        return {"ok": True, "checked": 0, "sent": 0}
+
+    header = [c.strip() for c in rows[0]]
+    idx_id = next((i for i, h in enumerate(header) if "submission" in h.lower()), 0)
+    idx_uid = next((i for i, h in enumerate(header) if h.lower() == "uid"), 4)
+    idx_score = next((i for i, h in enumerate(header) if "만족" in h or "rating" in h.lower()), 5)
+    idx_bad = next((i for i, h in enumerate(header) if "아쉬" in h), 6)
+    idx_cmt = next((i for i, h in enumerate(header) if "의견" in h or "칭찬" in h), 7)
+
+    sent = 0
+    changed = False
+    for r in rows[1:]:
+        if len(r) <= idx_score:
+            continue
+        sub_id = str(r[idx_id] or "").strip()
+        score_s = str(r[idx_score] or "").strip()
+        if not sub_id or not score_s or sub_id in notified:
+            continue
+        uid = str(r[idx_uid] or "").strip() if idx_uid < len(r) else ""
+        bad = str(r[idx_bad] or "").strip() if idx_bad < len(r) else ""
+        cmt = str(r[idx_cmt] or "").strip() if idx_cmt < len(r) else ""
+
+        try:
+            sc_num = float(score_s)
+        except Exception:
+            sc_num = 0.0
+
+        info = lookup_survey_key(uid) if uid else {}
+        ch = info.get("channel") or "외부설문"
+        mgr = info.get("manager") or "미배정"
+        tags = info.get("tags") or ""
+        chat_url = info.get("url") or ""
+
+        if sc_num <= 3:
+            head = f"🚨 [불만족 · {int(sc_num)}점] ({ch} / {mgr})"
+        else:
+            head = f"😊 [만족 · {int(sc_num)}점] ({ch} / {mgr})"
+
+        lines = [head]
+        if bad:
+            lines.append(f"• 아쉬운 점: {bad}")
+        if cmt:
+            lines.append(f"• 고객 의견: {cmt}")
+        if tags:
+            lines.append(f"• 상담 태그: {tags}")
+        if chat_url:
+            lines.append(chat_url)
+
+        res = send_teamchat_message(group_id, "\n".join(lines), bot_name="베베숲", headers=hdr)
+        if res.get("ok"):
+            notified.add(sub_id)
+            sent += 1
+            changed = True
+
+    if changed:
+        try:
+            log_path.write_text(json.dumps(sorted(notified), ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    return {"ok": True, "checked": len(rows) - 1, "sent": sent}
 
 
 if __name__ == "__main__":

@@ -1126,6 +1126,9 @@ def start_survey_key_poller(interval_seconds=20):
                     tres = sync_survey_keys.track_and_expire_survey_sent_tags(expire_days=30, limit=50)
                     if tres.get("newly_tracked", 0) > 0 or tres.get("expired_removed", 0) > 0:
                         print(f"[{datetime.now().strftime('%H:%M:%S')}] [설문태그 30일 관리] 신규추적 {tres['newly_tracked']}명 / 만료삭제 {tres['expired_removed']}명 (누적 {tres['tracked_total']}명)")
+                    nres = sync_survey_keys.poll_tally_sheet_and_notify_teamchat()
+                    if nres.get("sent", 0) > 0:
+                        print(f"[{datetime.now().strftime('%H:%M:%S')}] [Tally 팀챗 알림] 만족도조사 채널 신규 {nres['sent']}건 발송 완료")
             except Exception as e:
                 print(f"[경고] survey_key 폴러 오류: {e}")
             tick += 1
