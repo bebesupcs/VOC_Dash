@@ -1084,6 +1084,28 @@ def start_cloudflare_tunnel():
     except Exception as e:
         print(f"[경고] Cloudflare 터널 초기화 실패: {e}")
 
+def start_survey_key_poller(interval_seconds=20):
+    """진행 중 상담 고객의 profile.survey_key를 20초마다 자동 부여 (Webhook/HTTPS 불필요)"""
+    def _loop():
+        time.sleep(5)
+        while True:
+            try:
+                scripts_dir = str(Path(__file__).resolve().parent)
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                import sync_survey_keys
+                res = sync_survey_keys.poll_open_chats_and_assign_keys(limit=50)
+                if res.get("updated", 0) > 0:
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] [survey_key 자동부여] 신규 {res['updated']}명 완료 (조회 {res.get('checked', 0)}명)")
+            except Exception as e:
+                print(f"[경고] survey_key 폴러 오류: {e}")
+            time.sleep(interval_seconds)
+
+    t = threading.Thread(target=_loop, daemon=True)
+    t.start()
+    print(f" [자동화] 채널톡 설문 난수키(survey_key) 자동 부여 스케줄러 가동 ({interval_seconds}초 주기)")
+
+
 class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -1092,6 +1114,7 @@ if __name__ == "__main__":
     os.chdir(DIRECTORY)
     start_cloudflare_tunnel()
     start_gdrive_auto_sync(interval_seconds=1800)
+    start_survey_key_poller(interval_seconds=20)
     start_weekly_briefing_scheduler(to_email="cx@bebesup.co.kr", target_weekday=3, target_hour=17, target_minute=30)
     import time
     while True:

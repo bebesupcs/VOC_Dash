@@ -137,6 +137,32 @@ def backfill_recent_users(db_path: str, days: int = 30, limit: int = 500, dry_ru
     return {"total": len(user_ids), "updated": ok_cnt, "failed": fail_cnt}
 
 
+def poll_open_chats_and_assign_keys(limit: int = 50, headers: dict = None) -> dict:
+    """
+    진행 중(opened) 상담 고객을 조회해 profile.survey_key가 비어있는 고객에게만
+    8자리 익명 난수키를 자동 부여 (Webhook/HTTPS 불필요).
+    """
+    hdr = headers or _get_api_headers()
+    url = f"{API_BASE_URL}/user-chats?state=opened&limit={limit}"
+    r = requests.get(url, headers=hdr, timeout=10)
+    if r.status_code != 200:
+        return {"ok": False, "status": r.status_code, "updated": 0}
+    data = r.json()
+    users = data.get("users") or []
+    updated = 0
+    for u in users:
+        uid = str(u.get("id") or "").strip()
+        if not uid:
+            continue
+        prof = u.get("profile") or {}
+        if prof.get("survey_key"):
+            continue
+        res = assign_survey_key_to_user(uid, headers=hdr)
+        if res.get("ok"):
+            updated += 1
+    return {"ok": True, "checked": len(users), "updated": updated}
+
+
 if __name__ == "__main__":
     import argparse
 
