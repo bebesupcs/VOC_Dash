@@ -401,6 +401,7 @@
                       <th class="py-2 px-2 text-center">과실</th>
                       <th class="py-2 px-2 text-left">담당자</th>
                       <th class="py-2 px-2 text-left">사유 / 상담 태그</th>
+                      <th class="py-2 px-2 text-center">원문</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-zinc-100">
@@ -415,11 +416,16 @@
                             <td class="py-1.5 px-2 text-center"><span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">${it.score}점</span></td>
                             <td class="py-1.5 px-2 text-center font-semibold ${it.fault === "O" ? "text-rose-600" : "text-zinc-400"}">${esc(it.fault || "-")}</td>
                             <td class="py-1.5 px-2 text-zinc-700">${esc(it.manager || "-")}</td>
-                            <td class="py-1.5 px-2 text-zinc-600 truncate max-w-[220px]">${esc(it.reason || it.tags || "-")}</td>
+                            <td class="py-1.5 px-2 text-zinc-600 truncate max-w-[200px]">${esc(it.reason || it.tags || "-")}</td>
+                            <td class="py-1.5 px-2 text-center">${
+                              it.chat_id
+                                ? `<a href="https://channel.works/bebesup/user-chats/${encodeURIComponent(it.chat_id)}" target="_blank" rel="noopener" class="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 text-[11px] font-semibold">🔗 원문</a>`
+                                : `<span class="text-zinc-300">-</span>`
+                            }</td>
                           </tr>`
                             )
                             .join("")
-                        : `<tr><td colspan="5" class="py-6 text-center text-zinc-400">선택 기간 저점(1~3점) 내역이 없습니다.</td></tr>`
+                        : `<tr><td colspan="6" class="py-6 text-center text-zinc-400">선택 기간 저점(1~3점) 내역이 없습니다.</td></tr>`
                     }
                   </tbody>
                 </table>
