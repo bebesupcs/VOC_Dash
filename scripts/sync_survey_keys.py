@@ -109,13 +109,12 @@ def assign_survey_key_to_user(user_id: str, headers: dict = None) -> dict:
         return {"ok": False, "error": "empty user_id"}
 
     key = make_survey_key(uid)
-    full_url = f"{TALLY_FORM_BASE_URL}{key}"
     hdr = headers or _get_api_headers()
     url = f"{API_BASE_URL}/users/{uid}"
-    body = {"profile": {"survey_key": full_url}}
+    body = {"profile": {"survey_key": key}}
     r = requests.patch(url, headers=hdr, json=body, timeout=10)
     if r.status_code in (200, 201):
-        return {"ok": True, "userId": uid, "survey_key": full_url}
+        return {"ok": True, "userId": uid, "survey_key": key}
     return {"ok": False, "userId": uid, "status": r.status_code, "error": r.text[:200]}
 
 
@@ -178,7 +177,8 @@ def poll_open_chats_and_assign_keys(limit: int = 50, headers: dict = None) -> di
         if not uid:
             continue
         prof = u.get("profile") or {}
-        if str(prof.get("survey_key") or "").startswith(TALLY_FORM_BASE_URL):
+        cur_sk = str(prof.get("survey_key") or "").strip()
+        if len(cur_sk) == 8 and cur_sk.isalnum():
             continue
         res = assign_survey_key_to_user(uid, headers=hdr)
         if res.get("ok"):
