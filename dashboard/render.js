@@ -4738,7 +4738,7 @@ function renderQuality() {
             <span class="text-xs font-semibold text-teal-900">
               불만 유형 필터 연동 중: <span class="rounded bg-teal-600 px-2 py-0.5 text-white font-bold text-xs">${qualitySelectedTag}</span> (${chartChats.length.toLocaleString()}건)
             </span>
-            <span class="text-xs text-teal-700 hidden sm:inline">· 제품별 순위, 구매처, 제조일자/Lot, 상세 내역이 모두 '${qualitySelectedTag}' 기준으로 연동되었습니다.</span>
+            <span class="text-xs text-teal-700 hidden sm:inline">· 제품별 순위, 구매처, 제조일자/Lot, 상세 내역, 클레임 실물 사진이 모두 '${qualitySelectedTag}' 기준으로 연동되었습니다.</span>
           </div>
           <button id="btnResetQualityFilter" type="button" class="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-teal-800 ring-1 ring-black/10 hover:bg-zinc-50 shadow-sm transition">
             <span>✕ 전체 품질 불만으로 복귀</span>
@@ -4874,9 +4874,51 @@ function renderQuality() {
   renderClaimPhotos(period);
 }
 
+let allClaimPhotos = [];
+let claimPhotoCacheKey = null;
 let curClaimPhotos = [];
 let curModalPhotoIdx = -1;
 let claimPhotoDisplayLimit = 30;
+
+function extractPhotoCause(label) {
+  const raw = String(label || "").trim();
+  if (!raw) return "";
+  if (raw.includes("_")) {
+    const parts = raw.split("_");
+    if (parts.length >= 3) return parts.slice(2).join("_").trim();
+    if (parts.length === 2) return parts[1].trim();
+  }
+  if (raw.includes("-")) {
+    const parts = raw.split("-");
+    if (parts.length >= 3) {
+      let cause = parts.slice(2).join("-").trim();
+      cause = cause.replace(/-\d+$/, "").trim();
+      return cause;
+    }
+    if (parts.length === 2) return parts[1].replace(/-\d+$/, "").trim();
+  }
+  return "";
+}
+
+function normalizeClaimMatchText(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/[\s_\-\/·.,()[\]]+/g, "")
+    .trim();
+}
+
+function photoMatchesQualityTag(photo, tag) {
+  if (!tag) return true;
+  const normTag = normalizeClaimMatchText(tag);
+  if (!normTag) return true;
+  const cause = extractPhotoCause(photo.label || photo.filename || "");
+  const normCause = normalizeClaimMatchText(cause);
+  if (normCause && (normCause === normTag || normCause.includes(normTag) || (normCause.length >= 2 && normTag.includes(normCause)))) {
+    return true;
+  }
+  const normLabel = normalizeClaimMatchText(photo.label || photo.filename || "");
+  return normLabel.includes(normTag);
+}
 
 function renderClaimPhotoCards() {
   const gridEl = document.getElementById("claimPhotoGrid");
@@ -4884,12 +4926,14 @@ function renderClaimPhotoCards() {
   const visiblePhotos = curClaimPhotos.slice(0, claimPhotoDisplayLimit);
 
   const cardsHtml = visiblePhotos.map((p, idx) => {
-    const parts = (p.label || "").split("_");
+    const causeText = extractPhotoCause(p.label);
     let causeBadge = "";
-    if (parts.length >= 3) {
-      causeBadge = `<span class="inline-block mt-0.5 px-1 py-0.2 rounded text-[9.5px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 truncate max-w-full">${parts.slice(2).join("_")}</span>`;
-    } else if (parts.length === 2) {
-      causeBadge = `<span class="inline-block mt-0.5 px-1 py-0.2 rounded text-[9.5px] font-medium bg-zinc-100 text-zinc-600 truncate max-w-full">${parts[1]}</span>`;
+    if (causeText) {
+      const isMatched = qualitySelectedTag && photoMatchesQualityTag(p, qualitySelectedTag);
+      const badgeCls = isMatched
+        ? "bg-teal-50 text-teal-800 border border-teal-300"
+        : "bg-amber-50 text-amber-800 border border-amber-200";
+      causeBadge = `<span class="inline-block mt-0.5 px-1 py-0.2 rounded text-[9.5px] font-semibold ${badgeCls} truncate max-w-full">${causeText}</span>`;
     }
 
     const folderTag = p.folder ? `<span class="text-[9px] text-zinc-400 truncate block mt-0.5" title="${p.folder}">${p.folder}</span>` : "";
@@ -4934,7 +4978,7 @@ function loadMoreClaimPhotos() {
   renderClaimPhotoCards();
 }
 
-async function renderClaimPhotos(period) {
+async function renderClaimPhotos(period, forceRefresh = false) {
   const photoSection = document.getElementById("qualityClaimPhotoSection");
   if (photoSection) photoSection.classList.remove("hidden");
 
@@ -4946,24 +4990,42 @@ async function renderClaimPhotos(period) {
   const periodName = formatPeriodDisplayLabel(period, E.state.mode);
   if (tagEl) tagEl.textContent = periodName;
 
-  gridEl.innerHTML = `<div class="col-span-full py-6 text-center text-xs text-zinc-400">클레임 실물 사진을 불러오는 중입니다...</div>`;
-
   try {
     claimPhotoDisplayLimit = 30;
-    const res = await fetch(`/api/claim_photos?week=${encodeURIComponent(period.key)}`);
-    if (!res.ok) throw new Error("API response error");
-    const data = await res.json();
-    const photos = data.photos || [];
-    curClaimPhotos = photos;
-
-    if (badgeEl) {
-      badgeEl.textContent = photos.length > 0 ? `${photos.length}건 등록` : "사진 없음";
-      badgeEl.className = photos.length > 0
-        ? "rounded bg-teal-100 px-2 py-0.5 text-[11px] font-semibold text-teal-800"
-        : "rounded bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-500";
+    let rawPhotos;
+    if (!forceRefresh && claimPhotoCacheKey === period.key && Array.isArray(allClaimPhotos)) {
+      rawPhotos = allClaimPhotos;
+    } else {
+      gridEl.innerHTML = `<div class="col-span-full py-6 text-center text-xs text-zinc-400">클레임 실물 사진을 불러오는 중입니다...</div>`;
+      const res = await fetch(`/api/claim_photos?week=${encodeURIComponent(period.key)}`);
+      if (!res.ok) throw new Error("API response error");
+      const data = await res.json();
+      rawPhotos = data.photos || [];
+      allClaimPhotos = rawPhotos;
+      claimPhotoCacheKey = period.key;
     }
 
-    if (!photos.length) {
+    const activeTag = qualitySelectedTag || null;
+    const filteredPhotos = activeTag
+      ? rawPhotos.filter((p) => photoMatchesQualityTag(p, activeTag))
+      : rawPhotos;
+    curClaimPhotos = filteredPhotos;
+
+    if (badgeEl) {
+      if (activeTag) {
+        badgeEl.textContent = `${activeTag} ${filteredPhotos.length}건 (전체 ${rawPhotos.length}건)`;
+        badgeEl.className = filteredPhotos.length > 0
+          ? "rounded bg-teal-600 px-2 py-0.5 text-[11px] font-semibold text-white"
+          : "rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800";
+      } else {
+        badgeEl.textContent = rawPhotos.length > 0 ? `${rawPhotos.length}건 등록` : "사진 없음";
+        badgeEl.className = rawPhotos.length > 0
+          ? "rounded bg-teal-100 px-2 py-0.5 text-[11px] font-semibold text-teal-800"
+          : "rounded bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-500";
+      }
+    }
+
+    if (!rawPhotos.length) {
       gridEl.innerHTML = `
         <div class="col-span-full py-8 px-4 text-center text-xs text-zinc-500 bg-zinc-50/80 rounded-xl border border-dashed border-zinc-300">
           <div class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-teal-50 text-teal-600 mb-2.5">
@@ -4978,6 +5040,25 @@ async function renderClaimPhotos(period) {
           </div>
         </div>
       `;
+      return;
+    }
+
+    if (!filteredPhotos.length && activeTag) {
+      gridEl.innerHTML = `
+        <div class="col-span-full py-7 px-4 text-center text-xs text-zinc-500 bg-zinc-50/80 rounded-xl border border-dashed border-zinc-300">
+          <p class="font-semibold text-zinc-700 text-sm">'${activeTag}' 유형에 해당하는 등록 사진이 없습니다.</p>
+          <p class="mt-1 text-[11px] text-zinc-400">${periodName} 전체 등록 사진은 ${rawPhotos.length}건입니다.</p>
+          <div class="mt-3">
+            <button type="button" id="btnResetPhotoQualityFilter" class="inline-flex items-center gap-1 rounded-lg bg-white border border-teal-300 hover:bg-teal-50 text-teal-800 px-3 py-1.5 text-xs font-semibold shadow-2xs transition cursor-pointer">
+              ✕ 필터 해제하고 전체 사진 보기 (${rawPhotos.length}건)
+            </button>
+          </div>
+        </div>
+      `;
+      document.getElementById("btnResetPhotoQualityFilter")?.addEventListener("click", () => {
+        qualitySelectedTag = null;
+        renderQuality();
+      });
       return;
     }
 
@@ -5008,7 +5089,7 @@ window.triggerGdrivePhotoSync = async function () {
       alert("✅ 구글 드라이브 사진 동기화 완료: " + (data.message || "성공"));
       if (typeof renderClaimPhotos === "function") {
         const period = E.state.curPeriod();
-        if (period) renderClaimPhotos(period);
+        if (period) renderClaimPhotos(period, true);
       }
     } else {
       alert("⚠️ 구글 드라이브 동기화 알림\n\n" + (data.message || "동기화 실패") + "\n\n구글 드라이브 폴더의 공유 설정을 [링크가 있는 모든 사용자 - 뷰어]로 설정해 주시면 즉시 자동 다운로드됩니다.");
