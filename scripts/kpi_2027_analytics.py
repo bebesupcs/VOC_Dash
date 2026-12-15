@@ -238,33 +238,82 @@ def _fetch_csat_google_sheet():
         return []
 
 
+def _norm_phone(s):
+    digits = re.sub(r"[^0-9]", "", str(s or ""))
+    if digits.startswith("82") and len(digits) >= 10:
+        digits = "0" + digits[2:]
+    return digits
+
+
 def _compute_csat_and_ai_from_db(conn):
     cur = conn.cursor()
 
-    # Map chat_id -> normalized YYYY-Wxx week key & metadata for sheet enrichment
+    # Map chat_id -> metadata, plus userId & phone -> list of (date, chat_id) for Tally auto-matching
     cur.execute(
         """
-        SELECT u.id, substr(u.managedAt, 1, 4), u.week, u.tags, u.tag_a, u.mediumName, COALESCE(m.name, u.assigneeId, '')
+        SELECT u.id, substr(u.managedAt, 1, 10), substr(u.managedAt, 1, 4), u.week,
+               u.tags, u.tag_a, u.mediumName, COALESCE(m.name, u.assigneeId, ''), COALESCE(u.userId, '')
         FROM userchat u
         LEFT JOIN manager m ON u.assigneeId = m.id
         WHERE u.managedAt >= '2025-01-01'
+        ORDER BY u.managedAt DESC
         """
     )
     chat_week_map = {}
     chat_meta_map = {}
-    for cid, yr, wk, tags, tag_a, med, mgr in cur.fetchall():
+    user_chats_map = defaultdict(list)
+    for cid, dt, yr, wk, tags, tag_a, med, mgr, uid_db in cur.fetchall():
         if not cid:
             continue
         wkey = _norm_week_key(yr, wk) if wk else ""
         if wkey:
             chat_week_map[cid] = wkey
         chat_meta_map[cid] = {
+            "date": dt or "",
             "week": wkey,
             "tags": tags or "",
             "tag_a": tag_a or "",
             "med": (med or "").lower(),
             "mgr": mgr or "",
         }
+        if uid_db:
+            user_chats_map[uid_db].append((dt or "", cid))
+
+    # Phone number -> recent (date, user_chat_id) from standard_meet for phone Tally matching
+    phone_chats_map = defaultdict(list)
+    try:
+        cur.execute(
+            """
+            SELECT from_number, substr(started_at, 1, 10), user_chat_id
+            FROM standard_meet
+            WHERE started_at >= '2025-01-01' AND from_number IS NOT NULL AND user_chat_id IS NOT NULL
+            ORDER BY started_at DESC
+            """
+        )
+        for ph, dt, ucid in cur.fetchall():
+            np_ph = _norm_phone(ph)
+            if np_ph and ucid:
+                phone_chats_map[np_ph].append((dt or "", ucid))
+    except Exception:
+        pass
+
+    def _resolve_tally_uid(raw_uid, sub_date):
+        if not raw_uid:
+            return ""
+        if raw_uid in chat_meta_map:
+            return raw_uid
+        if raw_uid in user_chats_map:
+            for dt, cid in user_chats_map[raw_uid]:
+                if not sub_date or dt <= sub_date:
+                    return cid
+            return user_chats_map[raw_uid][0][1]
+        np_ph = _norm_phone(raw_uid)
+        if len(np_ph) >= 9 and np_ph in phone_chats_map:
+            for dt, cid in phone_chats_map[np_ph]:
+                if not sub_date or dt <= sub_date:
+                    return cid
+            return phone_chats_map[np_ph][0][1]
+        return raw_uid
 
     # 1. CSAT by month & by week (DB + Google Sheet 자동 병합, chat_id 기준 중복 제거)
     csat_by_month = defaultdict(_empty_csat)
@@ -311,7 +360,8 @@ def _compute_csat_and_ai_from_db(conn):
     seen_cids = set()
 
     for sr in sheet_rows:
-        cid = sr["chat_id"]
+        raw_cid = sr["chat_id"]
+        cid = _resolve_tally_uid(raw_cid, sr["date"]) if sr.get("channel") else raw_cid
         if cid:
             if cid in seen_cids:
                 continue
@@ -320,17 +370,18 @@ def _compute_csat_and_ai_from_db(conn):
         tags_s = meta.get("tags", "")
         if "테스트" in tags_s:
             continue
+        resolved_mgr = meta.get("mgr", "") if sr.get("channel") and meta.get("mgr") else (sr["manager"] or meta.get("mgr", ""))
         merged_records.append(
             {
-                "chat_id": cid,
+                "chat_id": cid if cid in chat_meta_map else ("" if sr.get("channel") else cid),
                 "date": sr["date"],
                 "ym": sr["ym"],
                 "week": meta.get("week", ""),
                 "score": sr["score"],
                 "tags": tags_s,
                 "tag_a": meta.get("tag_a", ""),
-                "med": meta.get("med", ""),
-                "manager": sr["manager"] or meta.get("mgr", ""),
+                "med": meta.get("med", "") or ("phonenumber" if sr.get("channel") == "전화" else ("appnavertalk" if sr.get("channel") == "네이버톡톡" else "")),
+                "manager": resolved_mgr,
                 "reason": sr["reason"],
                 "fault": sr["fault"],
                 "source": "sheet",
