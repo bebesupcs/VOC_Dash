@@ -10,6 +10,7 @@ Tally 설문 응답(uid)을 채널톡 userId / userchat.id와 100% 역매칭하�
 """
 
 import hashlib
+import json
 import os
 import sqlite3
 import sys
@@ -22,6 +23,21 @@ import requests
 API_BASE_URL = "https://api.channel.io/open/v5"
 SURVEY_KEY_SALT = "bebesup_csat_v1:"
 TALLY_FORM_BASE_URL = "https://tally.so/r/M1AWeX?uid="
+SURVEY_SENT_TAG = "설문발송완료"
+
+
+def _get_tag_log_path() -> Path:
+    for d in [
+        Path("/data/db"),
+        Path(r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\db"),
+        Path(r"D:\VOC_SHARE\11. VOC, CCM 자료 등\1. VOC 불만접수현황\db"),
+        Path(__file__).resolve().parent.parent / "data",
+    ]:
+        if d.exists():
+            return d / "survey_sent_tag_log.json"
+    p = Path(__file__).resolve().parent.parent / "data"
+    p.mkdir(parents=True, exist_ok=True)
+    return p / "survey_sent_tag_log.json"
 
 
 def make_survey_key(user_id: str) -> str:
@@ -265,6 +281,91 @@ def lookup_survey_key(uid_key: str, db_path: str = None) -> dict:
             continue
 
     return {"ok": False, "uid": key, "error": "not_found"}
+
+
+def track_and_expire_survey_sent_tags(expire_days: int = 30, limit: int = 50, headers: dict = None) -> dict:
+    """
+    1) 최근 종료된 상담 고객 중 '설문발송완료' 태그가 붙은 고객의 부여 일자를 영구 JSON에 기록
+    2) 부여일로부터 expire_days(기본 30일) 경과한 고객은 채널톡 Open API로 '설문발송완료' 태그 자동 제거
+    """
+    hdr = headers or _get_api_headers()
+    log_path = _get_tag_log_path()
+    try:
+        tag_log = json.loads(log_path.read_text(encoding="utf-8")) if log_path.exists() else {}
+        if not isinstance(tag_log, dict):
+            tag_log = {}
+    except Exception:
+        tag_log = {}
+
+    today = datetime.now().date()
+    today_str = today.strftime("%Y-%m-%d")
+    changed = False
+    newly_tracked = 0
+    expired_removed = 0
+
+    # 1) 최근 종료 상담에서 '설문발송완료' 보유 고객 감지 및 기록
+    try:
+        r = requests.get(f"{API_BASE_URL}/user-chats?state=closed&limit={limit}", headers=hdr, timeout=10)
+        if r.status_code == 200:
+            for u in (r.json().get("users") or []):
+                uid = str(u.get("id") or "").strip()
+                if not uid:
+                    continue
+                tags = u.get("tags") or []
+                if SURVEY_SENT_TAG in tags:
+                    if uid not in tag_log:
+                        tag_log[uid] = today_str
+                        newly_tracked += 1
+                        changed = True
+                elif uid in tag_log:
+                    del tag_log[uid]
+                    changed = True
+    except Exception:
+        pass
+
+    # 2) expire_days(30일) 경과 고객 태그 자동 삭제
+    for uid, sent_str in list(tag_log.items()):
+        try:
+            sent_dt = datetime.strptime(str(sent_str)[:10], "%Y-%m-%d").date()
+        except Exception:
+            continue
+        if (today - sent_dt).days < expire_days:
+            continue
+        try:
+            gu = requests.get(f"{API_BASE_URL}/users/{uid}", headers=hdr, timeout=10)
+            if gu.status_code == 404:
+                del tag_log[uid]
+                changed = True
+                continue
+            if gu.status_code != 200:
+                continue
+            cur_tags = (gu.json().get("user") or {}).get("tags") or []
+            if SURVEY_SENT_TAG not in cur_tags:
+                del tag_log[uid]
+                changed = True
+                continue
+            new_tags = [t for t in cur_tags if t != SURVEY_SENT_TAG]
+            pu = requests.patch(f"{API_BASE_URL}/users/{uid}", headers=hdr, json={"tags": new_tags}, timeout=10)
+            if pu.status_code in (200, 201):
+                del tag_log[uid]
+                expired_removed += 1
+                changed = True
+        except Exception:
+            continue
+
+    if changed:
+        try:
+            log_path.write_text(json.dumps(tag_log, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    return {
+        "ok": True,
+        "tracked_total": len(tag_log),
+        "newly_tracked": newly_tracked,
+        "expired_removed": expired_removed,
+        "log_path": str(log_path),
+    }
 
 
 if __name__ == "__main__":

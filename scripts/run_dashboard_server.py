@@ -1106,9 +1106,13 @@ def start_cloudflare_tunnel():
         print(f"[경고] Cloudflare 터널 초기화 실패: {e}")
 
 def start_survey_key_poller(interval_seconds=20):
-    """진행 중 상담 고객의 profile.survey_key를 20초마다 자동 부여 (Webhook/HTTPS 불필요)"""
+    """
+    1) 진행 중 상담 고객의 profile.survey_key를 20초마다 자동 부여
+    2) 5분마다 '설문발송완료' 고객 태그 부여일을 기록하고 30일 경과 시 자동 삭제
+    """
     def _loop():
         time.sleep(5)
+        tick = 0
         while True:
             try:
                 scripts_dir = str(Path(__file__).resolve().parent)
@@ -1118,13 +1122,18 @@ def start_survey_key_poller(interval_seconds=20):
                 res = sync_survey_keys.poll_open_chats_and_assign_keys(limit=50)
                 if res.get("updated", 0) > 0:
                     print(f"[{datetime.now().strftime('%H:%M:%S')}] [survey_key 자동부여] 신규 {res['updated']}명 완료 (조회 {res.get('checked', 0)}명)")
+                if tick % 15 == 0:
+                    tres = sync_survey_keys.track_and_expire_survey_sent_tags(expire_days=30, limit=50)
+                    if tres.get("newly_tracked", 0) > 0 or tres.get("expired_removed", 0) > 0:
+                        print(f"[{datetime.now().strftime('%H:%M:%S')}] [설문태그 30일 관리] 신규추적 {tres['newly_tracked']}명 / 만료삭제 {tres['expired_removed']}명 (누적 {tres['tracked_total']}명)")
             except Exception as e:
                 print(f"[경고] survey_key 폴러 오류: {e}")
+            tick += 1
             time.sleep(interval_seconds)
 
     t = threading.Thread(target=_loop, daemon=True)
     t.start()
-    print(f" [자동화] 채널톡 설문 난수키(survey_key) 자동 부여 스케줄러 가동 ({interval_seconds}초 주기)")
+    print(f" [자동화] 채널톡 설문 난수키 자동부여({interval_seconds}초) + 설문완료태그 30일 자동해제 가동")
 
 
 class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
