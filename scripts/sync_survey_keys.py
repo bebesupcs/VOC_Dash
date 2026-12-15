@@ -205,7 +205,13 @@ def lookup_survey_key(uid_key: str, db_path: str = None) -> dict:
                     cid = str(uc.get("id") or "")
                     aid = str(uc.get("assigneeId") or "")
                     tags = uc.get("tags") or []
-                    med = uc.get("mediumName") or uc.get("mediumType") or ""
+                    med = (
+                        uc.get("contactMediumType")
+                        or ((uc.get("source") or {}).get("appMessenger") or {}).get("mediumType")
+                        or uc.get("mediumName")
+                        or uc.get("mediumType")
+                        or ""
+                    )
                     return {
                         "ok": True,
                         "uid": key,
