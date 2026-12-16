@@ -1142,6 +1142,66 @@ def start_survey_key_poller(interval_seconds=20):
     print(f" [자동화] 채널톡 설문 난수키 자동부여({interval_seconds}초) + 설문완료태그 30일 자동해제 가동")
 
 
+server_ref = {"httpd": None}
+
+
+def start_code_hot_reloader(interval_seconds=10):
+    """
+    scripts/ 주요 서버 파일 변경 감지 시 NAS 컨테이너 재시작 없이 자동 반영:
+    - sync_survey_keys.py 변경 -> 무중단 importlib.reload()
+    - run_dashboard_server.py 변경 -> 문법 검증 후 안전 자동 재기동(os.execv)
+    """
+    import py_compile
+    server_file = Path(__file__).resolve()
+    helper_file = server_file.parent / "sync_survey_keys.py"
+    watched = {}
+    for p in (server_file, helper_file):
+        try:
+            watched[p] = p.stat().st_mtime if p.exists() else 0.0
+        except Exception:
+            watched[p] = 0.0
+
+    def _watch():
+        while True:
+            time.sleep(interval_seconds)
+            # 1) helper 모듈 무중단 리로드
+            try:
+                if helper_file.exists():
+                    mt = helper_file.stat().st_mtime
+                    if mt > watched.get(helper_file, 0.0) + 0.5:
+                        time.sleep(1.5)
+                        py_compile.compile(str(helper_file), doraise=True)
+                        watched[helper_file] = helper_file.stat().st_mtime
+                        if "sync_survey_keys" in sys.modules:
+                            importlib.reload(sys.modules["sync_survey_keys"])
+                        print(f"[{datetime.now().strftime('%H:%M:%S')}] [핫 리로드] sync_survey_keys.py 무중단 반영 완료!")
+            except Exception as e:
+                print(f"[경고] sync_survey_keys.py 리로드 보류(문법/복사 중): {e}")
+
+            # 2) 서버 본체 안전 자동 재기동
+            try:
+                if server_file.exists():
+                    mt = server_file.stat().st_mtime
+                    if mt > watched.get(server_file, 0.0) + 0.5:
+                        time.sleep(2.0)
+                        py_compile.compile(str(server_file), doraise=True)
+                        print(f"[{datetime.now().strftime('%H:%M:%S')}] [핫 리로드] run_dashboard_server.py 변경 감지 -> 안전 자동 재기동!")
+                        httpd = server_ref.get("httpd")
+                        if httpd is not None:
+                            try:
+                                httpd.shutdown()
+                                httpd.server_close()
+                            except Exception:
+                                pass
+                        os.execv(sys.executable, [sys.executable] + sys.argv)
+            except Exception as e:
+                print(f"[경고] run_dashboard_server.py 자동 재기동 보류(문법/복사 중): {e}")
+
+    t = threading.Thread(target=_watch, daemon=True)
+    t.start()
+    print(f" [자동화] 서버 코드 핫 리로드 감시 가동 ({interval_seconds}초 주기)")
+
+
 class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -1151,11 +1211,13 @@ if __name__ == "__main__":
     start_cloudflare_tunnel()
     start_gdrive_auto_sync(interval_seconds=1800)
     start_survey_key_poller(interval_seconds=20)
+    start_code_hot_reloader(interval_seconds=10)
     start_weekly_briefing_scheduler(to_email="cx@bebesup.co.kr", target_weekday=3, target_hour=17, target_minute=30)
     import time
     while True:
         try:
             with ThreadedTCPServer(("0.0.0.0", PORT), CustomHandler) as httpd:
+                server_ref["httpd"] = httpd
                 cur_ip = get_local_ip()
                 print("==================================================")
                 print("[START] 베베숲 VOC 대시보드 항시 가동 서버 시작!")
