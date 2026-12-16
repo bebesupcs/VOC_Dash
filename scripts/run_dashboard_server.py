@@ -1123,6 +1123,9 @@ def start_survey_key_poller(interval_seconds=20):
                 if res.get("updated", 0) > 0:
                     print(f"[{datetime.now().strftime('%H:%M:%S')}] [survey_key 자동부여] 신규 {res['updated']}명 완료 (조회 {res.get('checked', 0)}명)")
                 if tick % 15 == 0:
+                    sres = sync_survey_keys.poll_open_chats_and_assign_keys(limit=50, state="snoozed")
+                    if sres.get("updated", 0) > 0:
+                        print(f"[{datetime.now().strftime('%H:%M:%S')}] [survey_key 보류상담 부여] 신규 {sres['updated']}명 완료 (조회 {sres.get('checked', 0)}명)")
                     tres = sync_survey_keys.track_and_expire_survey_sent_tags(expire_days=30, limit=50)
                     if tres.get("newly_tracked", 0) > 0 or tres.get("expired_removed", 0) > 0:
                         print(f"[{datetime.now().strftime('%H:%M:%S')}] [설문태그 30일 관리] 신규추적 {tres['newly_tracked']}명 / 만료삭제 {tres['expired_removed']}명 (누적 {tres['tracked_total']}명)")

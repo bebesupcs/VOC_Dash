@@ -207,6 +207,8 @@ def _fetch_csat_google_sheet():
                 idx_score = next((i for i, h in enumerate(header) if "만족" in h or "rating" in h.lower()), None)
                 idx_bad = next((i for i, h in enumerate(header) if "아쉬" in h), None)
                 idx_cmt = next((i for i, h in enumerate(header) if "의견" in h or "칭찬" in h), None)
+                idx_m_ch = next((i for i, h in enumerate(header) if h == "채널"), None)
+                idx_m_mgr = next((i for i, h in enumerate(header) if h == "담당자"), None)
                 for r in it:
                     if not r or idx_score is None or idx_score >= len(r) or r[idx_score] is None:
                         continue
@@ -215,11 +217,27 @@ def _fetch_csat_google_sheet():
                     except Exception:
                         continue
                     dt_raw = r[idx_sub] if (idx_sub is not None and idx_sub < len(r)) else None
-                    dt_str = str(dt_raw)[:10] if dt_raw else ""
+                    # Tally Submitted at(UTC) -> KST(+9h) 보정
+                    dt_str = ""
+                    if isinstance(dt_raw, datetime):
+                        dt_str = (dt_raw + timedelta(hours=9)).strftime("%Y-%m-%d")
+                    elif dt_raw:
+                        raw_s = str(dt_raw).strip()
+                        parsed_dt = None
+                        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"):
+                            try:
+                                parsed_dt = datetime.strptime(raw_s[:19], fmt)
+                                break
+                            except Exception:
+                                pass
+                        dt_str = (parsed_dt + timedelta(hours=9)).strftime("%Y-%m-%d") if parsed_dt else raw_s[:10]
                     ym = dt_str[:7] if len(dt_str) >= 7 else ""
                     if not ym or ym < "2025-01":
                         continue
                     ch_s = str(r[idx_ch] or "").strip() if (idx_ch is not None and idx_ch < len(r)) else ""
+                    m_ch_s = str(r[idx_m_ch] or "").strip() if (idx_m_ch is not None and idx_m_ch < len(r)) else ""
+                    m_mgr_s = str(r[idx_m_mgr] or "").strip() if (idx_m_mgr is not None and idx_m_mgr < len(r)) else ""
+                    eff_ch = m_ch_s or ch_s
                     uid_s = str(r[idx_uid] or "").strip() if (idx_uid is not None and idx_uid < len(r)) else ""
                     bad_s = str(r[idx_bad] or "").strip() if (idx_bad is not None and idx_bad < len(r)) else ""
                     cmt_s = str(r[idx_cmt] or "").strip() if (idx_cmt is not None and idx_cmt < len(r)) else ""
@@ -231,12 +249,12 @@ def _fetch_csat_google_sheet():
                         {
                             "date": dt_str,
                             "ym": ym,
-                            "manager": f"Tally({ch_s})" if ch_s else "Tally",
+                            "manager": m_mgr_s or (f"Tally({eff_ch})" if eff_ch else "Tally"),
                             "score": sc_val,
                             "chat_id": uid_s,
                             "reason": reason_s,
                             "fault": "-",
-                            "channel": ch_s or "외부링크",
+                            "channel": eff_ch or "외부링크",
                         }
                     )
 

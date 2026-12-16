@@ -159,13 +159,13 @@ def backfill_recent_users(db_path: str, days: int = 30, limit: int = 500, dry_ru
     return {"total": len(user_ids), "updated": ok_cnt, "failed": fail_cnt}
 
 
-def poll_open_chats_and_assign_keys(limit: int = 50, headers: dict = None) -> dict:
+def poll_open_chats_and_assign_keys(limit: int = 50, headers: dict = None, state: str = "opened") -> dict:
     """
-    진행 중(opened) 상담 고객을 조회해 profile.survey_key가 비어있는 고객에게만
-    8자리 익명 난수키를 자동 부여 (Webhook/HTTPS 불필요).
+    진행 중(opened) 또는 보류 중(snoozed) 상담 고객을 조회해 profile.survey_key가
+    8자리 난수키가 아닌 고객에게만 자동 부여 (Webhook/HTTPS 불필요).
     """
     hdr = headers or _get_api_headers()
-    url = f"{API_BASE_URL}/user-chats?state=opened&limit={limit}"
+    url = f"{API_BASE_URL}/user-chats?state={state}&limit={limit}"
     r = requests.get(url, headers=hdr, timeout=10)
     if r.status_code != 200:
         return {"ok": False, "status": r.status_code, "updated": 0}
@@ -183,7 +183,7 @@ def poll_open_chats_and_assign_keys(limit: int = 50, headers: dict = None) -> di
         res = assign_survey_key_to_user(uid, headers=hdr)
         if res.get("ok"):
             updated += 1
-    return {"ok": True, "checked": len(users), "updated": updated}
+    return {"ok": True, "state": state, "checked": len(users), "updated": updated}
 
 
 def _label_channel(med_raw: str, tags_list=None) -> str:
@@ -198,50 +198,58 @@ def _label_channel(med_raw: str, tags_list=None) -> str:
         tags_s = ",".join(tags_list or [])
         if "전화" in tags_s or "Call-Chat" in tags_s:
             return "전화"
-        return "채팅" if m else "상담"
+        return "채팅"
     return med_raw
 
 
 def lookup_survey_key(uid_key: str, db_path: str = None) -> dict:
     """
-    8자리 난수키(uid) -> 채널톡 실시간 API(최근 종료/진행 상담) + 로컬 DB 폴백으로
+    8자리 난수키(uid) -> 채널톡 실시간 API(최근 종료 최대 200건 + 진행/보류) + 로컬 DB 폴백으로
     채널 / 담당자 / 상담 태그 / 상담 원문 링크를 즉시 반환.
     """
     key = str(uid_key or "").strip().lower()
     if not key:
         return {"ok": False, "error": "empty uid"}
 
-    # 1) 채널톡 Open API 실시간 조회 (방금 종료된 상담도 1초 만에 매칭)
+    # 1) 채널톡 Open API 실시간 조회 (closed 최대 4페이지=200건, opened/snoozed 각 50건)
     try:
         hdr = _get_api_headers()
-        for state in ("closed", "opened"):
-            r = requests.get(f"{API_BASE_URL}/user-chats?state={state}&limit=50", headers=hdr, timeout=10)
-            if r.status_code != 200:
-                continue
-            data = r.json()
-            mgr_map = {str(m.get("id")): (m.get("name") or "") for m in (data.get("managers") or [])}
-            for uc in (data.get("userChats") or []):
-                u_id = str(uc.get("userId") or "").strip()
-                if u_id and make_survey_key(u_id) == key:
-                    cid = str(uc.get("id") or "")
-                    aid = str(uc.get("assigneeId") or "")
-                    tags = uc.get("tags") or []
-                    med = (
-                        uc.get("contactMediumType")
-                        or ((uc.get("source") or {}).get("appMessenger") or {}).get("mediumType")
-                        or uc.get("mediumName")
-                        or uc.get("mediumType")
-                        or ""
-                    )
-                    return {
-                        "ok": True,
-                        "uid": key,
-                        "chat_id": cid,
-                        "channel": _label_channel(med, tags),
-                        "manager": mgr_map.get(aid, aid),
-                        "tags": ", ".join(tags),
-                        "url": f"https://channel.works/bebesup/user-chats/{cid}" if cid else "",
-                    }
+        for state, max_pages in (("closed", 4), ("opened", 1), ("snoozed", 1)):
+            next_cursor = None
+            for _ in range(max_pages):
+                url = f"{API_BASE_URL}/user-chats?state={state}&limit=50"
+                if next_cursor:
+                    url += f"&since={next_cursor}"
+                r = requests.get(url, headers=hdr, timeout=10)
+                if r.status_code != 200:
+                    break
+                data = r.json()
+                mgr_map = {str(m.get("id")): (m.get("name") or "") for m in (data.get("managers") or [])}
+                for uc in (data.get("userChats") or []):
+                    u_id = str(uc.get("userId") or "").strip()
+                    if u_id and make_survey_key(u_id) == key:
+                        cid = str(uc.get("id") or "")
+                        aid = str(uc.get("assigneeId") or "")
+                        tags = uc.get("tags") or []
+                        med = (
+                            uc.get("contactMediumType")
+                            or ((uc.get("source") or {}).get("appMessenger") or {}).get("mediumType")
+                            or uc.get("mediumName")
+                            or uc.get("mediumType")
+                            or ""
+                        )
+                        return {
+                            "ok": True,
+                            "uid": key,
+                            "chat_id": cid,
+                            "channel": _label_channel(med, tags),
+                            "manager": mgr_map.get(aid, aid),
+                            "tags": ", ".join(tags),
+                            "url": f"https://channel.works/bebesup/user-chats/{cid}" if cid else "",
+                        }
+                next_cursor = data.get("next")
+                if not next_cursor:
+                    break
     except Exception:
         pass
 
