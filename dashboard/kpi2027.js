@@ -4,6 +4,7 @@
   let kpiValidMode = "A"; // "A": 비전화(채팅·톡톡) 전용, "B": 전 채널 통합(전화 포함)
   let kpiDeductPromise = true;
   let chartValidTrend = null;
+  let chartRecontactTrend = null;
   let chartAiTrend = null;
 
   function esc(str) {
@@ -362,7 +363,7 @@
               <div class="text-[11px] text-zinc-500 mt-1">목표: <b>1.5% 이하</b> · 클레임 ${fmtNum(rc.claim)} / 단순 ${fmtNum(rc.simple)}</div>
             </div>
             <div class="mt-3 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px]">
-              <span class="text-zinc-500">미발신 ${fmtNum(rc.promise_no_ob)}건</span>
+              <span class="text-zinc-500">연락누락(24h+) ${fmtNum(valid.promise_fail)}건</span>
               <button type="button" onclick="window.switchView && window.switchView('recontact')" class="text-indigo-600 hover:underline font-semibold">상세 보기 →</button>
             </div>
           </div>
@@ -558,46 +559,55 @@
           </div>
         </div>
 
-        <!-- 섹션 3: KPI 3 (동일 사유 7일 내 실질 재문의율 요약) -->
+        <!-- 섹션 3: KPI 3 (동일 사유 7일 내 실질 재문의율 요약 + 추이 차트) -->
         <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 class="text-base font-bold text-zinc-900">🔁 [KPI 3] 동일 사유 7일 내 실질 재문의율 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(ctx.label)})</span></h3>
-              <p class="text-xs text-zinc-500 mt-0.5">전 채널 통합 (전화·채팅·네이버톡톡) · 목표: <b>1.5% 이하</b> (도전 1.0% 이하)</p>
+              <h3 class="text-base font-bold text-zinc-900">🔁 [KPI 3] 같은 사유 7일 내 실질 재문의율 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
+              <p class="text-xs text-zinc-500 mt-0.5">전 채널 통합 (전화·채팅·네이버톡톡) · 1차 상담으로 끝나지 않아 7일 내 같은 사유로 다시 문의한 비율 · 목표: <b>1.5% 이하</b> (도전 1.0% 이하)</p>
             </div>
             <button type="button" onclick="window.switchView && window.switchView('recontact')" class="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold border border-indigo-200 transition">7. 재인입 분석 상세 보기 →</button>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <div class="rounded-xl bg-indigo-50/70 border border-indigo-100 p-3">
-              <div class="text-[11px] text-indigo-800 font-semibold">🎯 실질 재인입율</div>
+              <div class="text-[11px] text-indigo-800 font-semibold">🎯 실질 재문의율</div>
               <div class="text-lg font-extrabold text-indigo-900 tnum mt-0.5">${rc.real_rate !== null ? rc.real_rate + "%" : "-"}</div>
               <div class="text-[10px] text-indigo-700">${fmtNum(rc.real)} / ${fmtNum(rc.denom)}건</div>
             </div>
             <div class="rounded-xl bg-rose-50/70 border border-rose-100 p-3">
-              <div class="text-[11px] text-rose-800 font-semibold">🔴 클레임 재인입</div>
+              <div class="text-[11px] text-rose-800 font-semibold">🔴 클레임 재문의</div>
               <div class="text-lg font-bold text-rose-900 tnum mt-0.5">${rc.claim_rate !== null ? rc.claim_rate + "%" : "-"}</div>
               <div class="text-[10px] text-rose-700">${fmtNum(rc.claim)}건 (목표 월 2건 이하)</div>
             </div>
             <div class="rounded-xl bg-sky-50/70 border border-sky-100 p-3">
-              <div class="text-[11px] text-sky-800 font-semibold">🔵 단순 문의 재인입</div>
+              <div class="text-[11px] text-sky-800 font-semibold">🔵 단순 문의 재문의</div>
               <div class="text-lg font-bold text-sky-900 tnum mt-0.5">${fmtPct(rc.simple, rc.denom, 2)}</div>
               <div class="text-[10px] text-sky-700">${fmtNum(rc.simple)}건</div>
             </div>
-            <div class="rounded-xl bg-amber-50/70 border border-amber-100 p-3">
-              <div class="text-[11px] text-amber-800 font-semibold">⚠️ 확인약속 미발신</div>
-              <div class="text-lg font-bold text-amber-900 tnum mt-0.5">${fmtNum(rc.promise_no_ob)}건</div>
-              <div class="text-[10px] text-amber-700">목표 월 1건 이하</div>
+            <div class="relative group rounded-xl bg-amber-50/70 border border-amber-100 p-3 cursor-help">
+              <div class="text-[11px] text-amber-800 font-semibold flex items-center gap-1">
+                <span>⚠️ 연락 약속 누락</span>
+                <span class="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-amber-200/80 text-amber-900 text-[9px] font-bold">?</span>
+              </div>
+              <div class="hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-60 p-2.5 rounded-xl bg-zinc-900 text-white text-[11px] leading-relaxed font-normal shadow-lg z-50 pointer-events-none">
+                <b>연락 약속 누락 (24h+ 미회신)</b><br/>KPI 2와 동일 기준 — 확인 후 재연락 약속을 했으나 24시간 이상 먼저 연락하지 않아 고객이 재문의한 건입니다.
+              </div>
+              <div class="text-lg font-bold text-amber-900 tnum mt-0.5">${fmtNum(valid.promise_fail)}건</div>
+              <div class="text-[10px] text-amber-700">KPI 2 동일 기준 · 월 1건↓</div>
             </div>
             <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
-              <div class="text-[11px] text-zinc-500 font-medium">📞 부재·시간외</div>
+              <div class="text-[11px] text-zinc-500 font-medium">📞 부재·시간외 재문의</div>
               <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${fmtPct(rc.missed, rc.denom, 2)}</div>
               <div class="text-[10px] text-zinc-500">${fmtNum(rc.missed)}건 (목표 8.0% 이하)</div>
             </div>
             <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
-              <div class="text-[11px] text-zinc-500 font-medium">🤖 AI·IVR 이관</div>
+              <div class="text-[11px] text-zinc-500 font-medium">🤖 챗봇·ARS 재연결</div>
               <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${fmtPct(rc.bot, rc.denom, 2)}</div>
               <div class="text-[10px] text-zinc-500">${fmtNum(rc.bot)}건 (목표 2.0% 이하)</div>
             </div>
+          </div>
+          <div class="h-52">
+            <canvas id="kpiRecontactTrendChart"></canvas>
           </div>
         </div>
 
@@ -800,7 +810,76 @@
     if (chkP) chkP.addEventListener("change", (e) => { kpiDeductPromise = !!e.target.checked; renderKpi2027(); });
 
     renderValidChart(validMap, ctx.trendKeys, isWeek);
+    renderRecontactChart(rcMap, ctx.trendKeys, isWeek);
     renderAiChart(aiMap, devMap, ctx.trendKeys, isWeek);
+  }
+
+  function renderRecontactChart(rcMap, trendKeys, isWeek) {
+    const canvas = document.getElementById("kpiRecontactTrendChart");
+    if (!canvas || typeof Chart === "undefined") return;
+    if (chartRecontactTrend) { chartRecontactTrend.destroy(); chartRecontactTrend = null; }
+
+    const labels = trendKeys.map((k) => (isWeek ? k.replace(/^\d{4}-/, "") : k.slice(5) + "월"));
+    const realRates = [];
+    const targetLine = [];
+
+    for (const k of trendKeys) {
+      const d = rcMap ? rcMap[k] : null;
+      const denom = d ? (d.customer_identifiable || d.customer_total || 0) : 0;
+      const r = denom ? +(((d.real_recontact || 0) / denom) * 100).toFixed(2) : null;
+      realRates.push(r);
+      targetLine.push(1.5);
+    }
+
+    const maxVal = Math.max(2.5, ...realRates.filter((v) => v !== null));
+    const yMax = Math.ceil(maxVal + 0.6);
+
+    chartRecontactTrend = new Chart(canvas.getContext("2d"), {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "실질 재문의율 %",
+            data: realRates,
+            borderColor: "#4f46e5",
+            backgroundColor: "rgba(79,70,229,0.08)",
+            borderWidth: 2.5,
+            tension: 0.25,
+            fill: true,
+            pointRadius: 4,
+            datalabels: {
+              display: true,
+              align: "top",
+              offset: 4,
+              color: "#3730a3",
+              font: { size: 10, weight: "bold" },
+              formatter: (v) => (v !== null && v !== undefined ? v.toFixed(1) + "%" : ""),
+            },
+          },
+          {
+            label: "목표 (1.5% 이하)",
+            data: targetLine,
+            borderColor: "#ef4444",
+            borderDash: [5, 5],
+            borderWidth: 1.5,
+            pointRadius: 0,
+            fill: false,
+            datalabels: { display: false },
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        layout: { padding: { top: 14, right: 8 } },
+        plugins: { legend: { position: "top", labels: { boxWidth: 12, font: { size: 11 } } } },
+        scales: {
+          y: { min: 0, max: yMax, ticks: { callback: (v) => v + "%", font: { size: 11 } } },
+          x: { ticks: { font: { size: 11 } } },
+        },
+      },
+    });
   }
 
   function renderValidChart(validMap, trendKeys, isWeek) {
