@@ -267,13 +267,19 @@
     const devAvgDays = devAgg.days_cnt ? +(devAgg.days_sum / devAgg.days_cnt).toFixed(1) : null;
     const devPendingList = ((data.ai && data.ai.pending_items) || []).filter((it) => !ctx.year || (it.ym || "").startsWith(ctx.year));
     const coreTags = (data.ai && data.ai.core_tags_monthly) || [];
-    // 3단계도 좌측 기간 필터 기준 최근 4개 구간(주간=최근 4주, 월간/분기/연간=선택 구간 끝 기준 최근 4개월)
+    // 3단계: 주간 표본(1~5건) 노이즈 방지를 위해 항상 마감 월간(표본 충분한 최근 4개월) 기준 표시
     const corePeriods = (() => {
-      const lastKey = ctx.keys[ctx.keys.length - 1] || "";
-      const pool = isWeek ? (data.weeks || []) : (data.months || []);
-      const idx = pool.indexOf(lastKey);
-      if (idx >= 0) return pool.slice(Math.max(0, idx - 3), idx + 1);
-      return pool.filter((k) => k.startsWith(ctx.year + "-")).slice(-4);
+      const mPool = (data.months || []).filter((k) => k.startsWith(ctx.year + "-"));
+      const selEndMonth = isWeek
+        ? ((ctx.keys[ctx.keys.length - 1] || "").slice(0, 4) === ctx.year ? mPool[mPool.length - 1] : mPool[mPool.length - 1])
+        : (ctx.keys[ctx.keys.length - 1] || mPool[mPool.length - 1] || "");
+      const idx = mPool.indexOf(selEndMonth);
+      // 표본이 충분한 월(최소 1개 핵심 태그가 10건 이상) 우선 선택
+      const qualified = mPool.filter((m, i) => {
+        if (idx >= 0 && i > idx) return false;
+        return coreTags.some((ct) => ((ct.by_month || {})[m] || {}).in >= 10);
+      });
+      return qualified.slice(-4);
     })();
 
     const topTransferTags = (data.ai.transfer_top_tags && data.ai.transfer_top_tags[ctx.year]) || [];
@@ -619,15 +625,27 @@
                 </div>
                 <p class="text-xs text-zinc-500 mt-0.5">ALF 모니터링 보드 연동 (${esc(ctx.label)} 기준 · 목표 완료율 95%+)</p>
 
+                <!-- 선택 기간 처리 현황 요약 (좌측 필터 연동) -->
+                <div class="grid grid-cols-2 gap-2 mt-3">
+                  <div class="rounded-xl bg-teal-50/70 border border-teal-100 px-3 py-2">
+                    <div class="text-[10px] text-teal-800 font-semibold">선택 기간 수정 완료</div>
+                    <div class="text-base font-extrabold text-teal-900 tnum">${fmtNum(devAgg.done)} <span class="text-xs font-medium text-teal-700">/ ${fmtNum(devAgg.total)}건</span></div>
+                  </div>
+                  <div class="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
+                    <div class="text-[10px] text-zinc-600 font-semibold">완료율 · 평균 소요</div>
+                    <div class="text-base font-extrabold text-zinc-900 tnum">${devDoneRate !== null ? devDoneRate + "%" : "-"} <span class="text-xs font-medium text-zinc-500">(${devAvgDays !== null ? devAvgDays + "일" : "-"})</span></div>
+                  </div>
+                </div>
+
                 <!-- 항목별 보강 분포 칩 -->
-                <div class="flex flex-wrap gap-1.5 mt-3">
+                <div class="flex flex-wrap gap-1.5 mt-2.5">
                   ${
                     Object.entries(devAgg.cats).length
                       ? Object.entries(devAgg.cats)
                           .sort((a, b) => b[1] - a[1])
                           .map(([k, v]) => `<span class="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 text-[11px] font-medium">${esc(k)} <b class="text-zinc-900">${fmtNum(v)}</b></span>`)
                           .join("")
-                      : `<span class="text-xs text-zinc-400">해당 기간 보강 기록 없음</span>`
+                      : `<span class="text-xs text-zinc-400">선택 기간 내 신규 보강 기록 없음</span>`
                   }
                 </div>
               </div>
@@ -635,8 +653,8 @@
               <!-- 미완료(진행 중) 이슈 알림 리스트 -->
               <div class="border-t border-zinc-100 pt-3 flex-1">
                 <div class="flex items-center justify-between mb-2">
-                  <span class="text-xs font-bold text-zinc-800">⏳ 미완료(진행 중) 이슈 <span class="text-rose-600">${fmtNum(devPendingList.length)}건</span></span>
-                  <span class="text-[10px] text-zinc-400">방치·누락 방지</span>
+                  <span class="text-xs font-bold text-zinc-800">📌 현재 미완료(진행 중) 누적 이슈 <span class="text-rose-600">(${esc(ctx.year)}년 전체 ${fmtNum(devPendingList.length)}건)</span></span>
+                  <span class="text-[10px] text-zinc-400">완료 전까지 상시 표시</span>
                 </div>
                 <div class="overflow-y-auto max-h-48 space-y-1.5">
                   ${
@@ -671,7 +689,7 @@
               <div>
                 <span class="inline-block text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full mb-1">3단계 · 우선순위 타겟 (실무자 뷰)</span>
                 <h3 class="text-base font-bold text-zinc-900">🎯 다음 주에 뭐부터 고쳐야 AI가 제일 빨리 똑똑해지나?</h3>
-                <p class="text-xs text-zinc-500 mt-0.5">상담원 이관이 가장 많은 핵심 5대 문의의 ${isWeek ? "최근 4주" : "최근 4개월"} AI 해결률 추이 (${esc(ctx.label)} 기준 · 표본 부족 구간은 흐름 판정 제외)</p>
+                <p class="text-xs text-zinc-500 mt-0.5">상담원 이관이 가장 많은 핵심 5대 문의의 최근 마감 4개월 AI 해결률 추이 (주간 소표본 왜곡 방지를 위해 월간 집계 고정)</p>
               </div>
               <div class="flex items-center gap-2 text-[11px] text-zinc-500">
                 <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">🟢 개선 중 (+3%p↑)</span>
@@ -684,7 +702,7 @@
                 <thead class="text-zinc-500 border-b border-zinc-200 bg-zinc-50/80">
                   <tr>
                     <th class="py-2 px-3 text-left">핵심 문의 유형</th>
-                    ${corePeriods.map((p) => `<th class="py-2 px-3 text-center">${esc(isWeek ? p.replace(/^\d{4}-/, "") : p.slice(5) + "월")}</th>`).join("")}
+                    ${corePeriods.map((p) => `<th class="py-2 px-3 text-center">${esc(p.slice(5))}월</th>`).join("")}
                     <th class="py-2 px-3 text-center">최근 흐름</th>
                     <th class="py-2 px-3 text-center">액션 신호</th>
                   </tr>
@@ -694,8 +712,8 @@
                     coreTags.length && corePeriods.length
                       ? coreTags
                           .map((ct) => {
-                            const srcMap = isWeek ? (ct.by_week || {}) : (ct.by_month || {});
-                            const minN = isWeek ? 3 : 10;
+                            const srcMap = ct.by_month || {};
+                            const minN = 10;
                             const cells = corePeriods.map((p) => {
                               const b = srcMap[p];
                               if (!b || !b.in) return { rate: null, stable: false, txt: "-" };
@@ -859,6 +877,7 @@
         spanGaps: true,
         pointRadius: 4,
         yAxisID: "y",
+        datalabels: { display: false },
       },
       {
         type: "line",
@@ -869,17 +888,27 @@
         tension: 0.25,
         pointRadius: 3.5,
         yAxisID: "y",
+        datalabels: { display: false },
       },
       {
         type: "bar",
         label: "문서 개선 완료 (건)",
         data: devCounts,
-        backgroundColor: "rgba(245, 158, 11, 0.28)",
-        borderColor: "rgba(217, 119, 6, 0.75)",
+        backgroundColor: "rgba(245, 158, 11, 0.25)",
+        borderColor: "rgba(217, 119, 6, 0.7)",
         borderWidth: 1,
         borderRadius: 4,
         yAxisID: "y1",
         order: 3,
+        datalabels: {
+          display: (ctx) => (ctx.dataset.data[ctx.dataIndex] || 0) > 0,
+          anchor: "end",
+          align: "top",
+          offset: 1,
+          color: "#b45309",
+          font: { size: 10, weight: "bold" },
+          formatter: (v) => v + "건",
+        },
       },
     ];
 
