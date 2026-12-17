@@ -385,15 +385,22 @@ def _get_notified_log_path() -> Path:
     return _get_tag_log_path().parent / "tally_notified_ids.json"
 
 
-def send_teamchat_message(group_id: str, text: str, bot_name: str = "베베숲", headers: dict = None) -> dict:
-    """채널톡 팀챗 그룹(예: 만족도조사 477159)에 봇 메시지 발송"""
+def send_teamchat_message(group_id: str, text: str, bot_name: str = "베베숲", headers: dict = None, button_url: str = "", button_title: str = "🔗 상담 원문 바로가기") -> dict:
+    """채널톡 팀챗 그룹(예: 만족도조사 477159)에 클릭 가능한 링크/버튼 포함 봇 메시지 발송"""
     hdr = headers or _get_api_headers()
     url = f"{API_BASE_URL}/groups/{group_id}/messages"
     params = {"botName": bot_name} if bot_name else {}
     body = {"blocks": [{"type": "text", "value": text}]}
+    if button_url:
+        body["buttons"] = [{"title": button_title, "colorVariant": "cobalt", "url": button_url}]
     r = requests.post(url, headers=hdr, params=params, json=body, timeout=10)
     if r.status_code in (200, 201):
         return {"ok": True}
+    # buttons 스키마 오류 시 텍스트+link 태그만으로 폴백
+    if button_url:
+        r2 = requests.post(url, headers=hdr, params=params, json={"blocks": [{"type": "text", "value": text}]}, timeout=10)
+        if r2.status_code in (200, 201):
+            return {"ok": True}
     return {"ok": False, "status": r.status_code, "error": r.text[:200]}
 
 
@@ -463,9 +470,9 @@ def poll_tally_sheet_and_notify_teamchat(group_id: str = CSAT_TEAMCHAT_GROUP_ID,
         if tags:
             lines.append(f"• 상담 태그: {tags}")
         if chat_url:
-            lines.append(chat_url)
+            lines.append(f'<link type="url" value="{chat_url}">{chat_url}</link>')
 
-        res = send_teamchat_message(group_id, "\n".join(lines), bot_name="베베숲", headers=hdr)
+        res = send_teamchat_message(group_id, "\n".join(lines), bot_name="베베숲", headers=hdr, button_url=chat_url)
         if res.get("ok"):
             notified.add(sub_id)
             sent += 1
