@@ -22,6 +22,31 @@ if sys.stdout.encoding != 'utf-8':
     except Exception:
         pass
 
+# Docker(Linux root) 환경에서 생성되는 DB/JSON/캐시 파일이 Windows SMB 담당자 PC에서도
+# 자유롭게 수정·삭제될 수 있도록 umask(0) 및 /data/db 권한 개방
+def ensure_shared_permissions():
+    if os.name == "nt":
+        return
+    try:
+        os.umask(0)
+    except Exception:
+        pass
+    for target_dir in ["/data/db", str(Path(__file__).resolve().parent.parent / "dashboard")]:
+        try:
+            if os.path.isdir(target_dir):
+                os.chmod(target_dir, 0o777)
+                for fn in os.listdir(target_dir):
+                    fp = os.path.join(target_dir, fn)
+                    try:
+                        if os.path.isfile(fp):
+                            os.chmod(fp, 0o666)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+ensure_shared_permissions()
+
 import socket
 
 def get_local_ip():
