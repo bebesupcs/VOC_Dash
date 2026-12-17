@@ -140,8 +140,8 @@ def start_gdrive_auto_sync(interval_seconds=1800):
     t.start()
 
 
-def start_weekly_briefing_scheduler(to_email="cx@bebesup.co.kr", target_weekday=3, target_hour=17, target_minute=30):
-    """매주 지정 요일/시각(기본: 목요일 17:30 KST)에 직전 마감 주차 VOC 브리핑 메일 자동 발송"""
+def start_weekly_briefing_scheduler(to_email="cx@bebesup.co.kr", target_weekday=3, target_hour=16, target_minute=0):
+    """매주 지정 요일/시각(기본: 목요일 16:00 KST)에 직전 마감 주차 VOC 브리핑 메일 자동 발송"""
     def _worker():
         state_file = PROJECT_ROOT / "logs" / "last_briefing_sent.json"
         state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -1237,7 +1237,7 @@ if __name__ == "__main__":
     start_gdrive_auto_sync(interval_seconds=1800)
     start_survey_key_poller(interval_seconds=20)
     start_code_hot_reloader(interval_seconds=10)
-    start_weekly_briefing_scheduler(to_email="cx@bebesup.co.kr", target_weekday=3, target_hour=17, target_minute=30)
+    start_weekly_briefing_scheduler(to_email="cx@bebesup.co.kr", target_weekday=3, target_hour=16, target_minute=0)
     import time
     while True:
         try:
