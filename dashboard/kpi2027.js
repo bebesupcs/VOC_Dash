@@ -237,7 +237,38 @@
     const csatOk = csat.sat_rate !== null ? csat.sat_rate >= (targets.csat_rate || 85) : null;
     const validOk = valid.activeRate !== null ? valid.activeRate >= (targets.valid_answer_rate || 95) : null;
     const rcOk = rc.real_rate !== null ? rc.real_rate <= (targets.recontact_rate || 1.5) : null;
-    const aiOk = ai.self_rate !== null ? ai.self_rate >= (targets.ai_self_rate || 45) : null;
+    const aiSelfOk = ai.self_rate !== null ? ai.self_rate >= (targets.ai_self_rate || 45) : null;
+    const aiQualOk = ai.cx_pass_rate !== null ? ai.cx_pass_rate >= (targets.ai_quality_rate || 80) : null;
+    const aiOk =
+      aiSelfOk === null && aiQualOk === null
+        ? null
+        : aiQualOk === null
+        ? aiSelfOk
+        : aiSelfOk && aiQualOk;
+
+    // ALF 모니터링 보드 기간 집계 (월 기준)
+    const devMap = (data.ai && data.ai.dev_by_month) || {};
+    const devMonthKeys = isWeek
+      ? Object.keys(devMap).filter((m) => m.startsWith(ctx.year + "-")).sort()
+      : ctx.keys.filter((m) => devMap[m]);
+    const devAgg = { total: 0, done: 0, pending: 0, days_sum: 0, days_cnt: 0, cats: {} };
+    for (const mk of devMonthKeys) {
+      const b = devMap[mk];
+      if (!b) continue;
+      devAgg.total += b.total || 0;
+      devAgg.done += b.done || 0;
+      devAgg.pending += b.pending || 0;
+      devAgg.days_sum += b.days_sum || 0;
+      devAgg.days_cnt += b.days_cnt || 0;
+      for (const [ck, cv] of Object.entries(b.cats || {})) {
+        devAgg.cats[ck] = (devAgg.cats[ck] || 0) + cv;
+      }
+    }
+    const devDoneRate = devAgg.total ? +((devAgg.done / devAgg.total) * 100).toFixed(1) : null;
+    const devAvgDays = devAgg.days_cnt ? +(devAgg.days_sum / devAgg.days_cnt).toFixed(1) : null;
+    const devPendingList = ((data.ai && data.ai.pending_items) || []).filter((it) => !ctx.year || (it.ym || "").startsWith(ctx.year));
+    const coreTags = (data.ai && data.ai.core_tags_monthly) || [];
+    const recentCoreMonths = (data.months || []).filter((m) => m.startsWith(ctx.year + "-")).slice(-4);
 
     const topTransferTags = (data.ai.transfer_top_tags && data.ai.transfer_top_tags[ctx.year]) || [];
     const lowItems = (data.csat.low_items || []).filter((it) => {
@@ -260,7 +291,7 @@
             <p class="text-xs text-zinc-500 mt-1">좌측 기간 필터(주간·월간·분기·연간)에 따라 CX팀 5대 KPI 실측 현황과 목표 달성 여부를 실시간으로 확인합니다.</p>
           </div>
           <div class="flex items-center gap-2 text-xs">
-            <span class="px-2.5 py-1 rounded-lg bg-zinc-100 text-zinc-700 font-medium">핵심 KPI 4종 (가중치 30·20·20·10%)</span>
+            <span class="px-2.5 py-1 rounded-lg bg-zinc-100 text-zinc-700 font-medium">핵심 KPI 4종 (가중치 30·25·25·20% = 100%)</span>
           </div>
         </div>
 
@@ -289,7 +320,7 @@
           <div class="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">KPI 2 · 가중치 20%</span>
+                <span class="text-xs font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">KPI 2 · 가중치 25%</span>
                 ${statusBadge(validOk)}
               </div>
               <div class="text-sm font-bold text-zinc-900 mt-2">⚡ 24h 내 최초 유효 답변율</div>
@@ -308,7 +339,7 @@
           <div class="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">KPI 3 · 가중치 20%</span>
+                <span class="text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">KPI 3 · 가중치 25%</span>
                 ${statusBadge(rcOk)}
               </div>
               <div class="text-sm font-bold text-zinc-900 mt-2">🔁 동일 사유 7일 재문의율</div>
@@ -324,22 +355,23 @@
             </div>
           </div>
 
-          <!-- KPI 4: AI 상담 운영 -->
+          <!-- KPI 4: AI 상담 고도화 및 답변 품질 -->
           <div class="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-md">KPI 4 · 가중치 10%</span>
+                <span class="text-xs font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-md">KPI 4 · 가중치 20%</span>
                 ${statusBadge(aiOk)}
               </div>
-              <div class="text-sm font-bold text-zinc-900 mt-2">🤖 AI 상담 운영 & 품질</div>
+              <div class="text-sm font-bold text-zinc-900 mt-2">🤖 AI 상담 고도화 & 답변 품질</div>
               <div class="mt-2 flex items-baseline gap-2">
                 <span class="text-2xl font-extrabold text-violet-700 tnum">${ai.cx_pass_rate !== null ? ai.cx_pass_rate + "%" : (ai.self_rate !== null ? ai.self_rate + "%" : "-")}</span>
-                <span class="text-[11px] font-semibold text-zinc-500">${ai.cx_pass_rate !== null ? "alfCxScore 4.0+" : "자체처리"}</span>
+                <span class="text-[11px] font-semibold text-zinc-500">${ai.cx_pass_rate !== null ? "답변품질 4점+" : "자체해결"}</span>
               </div>
-              <div class="text-[11px] text-zinc-500 mt-1">목표: <b>품질 85%+</b> / <b>자체처리 45%+</b></div>
+              <div class="text-[11px] text-zinc-500 mt-1">목표: <b>품질 80%+</b> · <b>해결 45%+</b> · <b>수정 95%+</b></div>
             </div>
             <div class="mt-3 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
-              <span>자체처리 <b>${ai.self_rate !== null ? ai.self_rate + "%" : "-"}</b> (톡톡 ${ai.naver_rate !== null ? ai.naver_rate + "%" : "-"})</span>
+              <span>해결 <b>${ai.self_rate !== null ? ai.self_rate + "%" : "-"}</b></span>
+              <span>문서개선 <b>${fmtNum(devAgg.done)}/${fmtNum(devAgg.total)}건</b> (${devDoneRate !== null ? devDoneRate + "%" : "-"})</span>
             </div>
           </div>
         </div>
@@ -534,66 +566,161 @@
           </div>
         </div>
 
-        <!-- 섹션 4: KPI 4 (AI 상담 운영 분석 & 품질) -->
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div class="lg:col-span-7 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
+        <!-- 섹션 4: KPI 4 (AI 상담 고도화 및 답변 품질 관리 — 3단계 뷰) -->
+        <div class="space-y-5">
+          <!-- 1단계 · 경영진 뷰 + 2단계 · 팀장/관리자 뷰 -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <!-- 1단계: 경영진 뷰 (고도화 건수 x AI 해결률 x 답변 품질 추이) -->
+            <div class="lg:col-span-7 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span class="inline-block text-[10px] font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-full mb-1">1단계 · 성과 추이 (경영진 뷰)</span>
+                  <h3 class="text-base font-bold text-zinc-900">🤖 AI가 실제로 더 똑똑해지고 있나? <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
+                  <p class="text-xs text-zinc-500 mt-0.5">목표: <b>답변 품질 통과율(4점+) 80%+</b> · <b>AI 자체 해결률 45%+</b> · 막대: 월별 문서 보강 건수</p>
+                </div>
+              </div>
+              <div class="grid grid-cols-3 gap-3">
+                <div class="rounded-xl bg-violet-50/70 border border-violet-100 p-3">
+                  <div class="text-[11px] text-violet-800 font-semibold">AI 답변 품질 (4점+)</div>
+                  <div class="text-lg font-extrabold text-violet-900 tnum mt-0.5">${ai.cx_pass_rate !== null ? ai.cx_pass_rate + "%" : "-"}</div>
+                  <div class="text-[10px] text-violet-700">평가 ${fmtNum(ai.cx_eval)}건 · 저점 ${fmtNum(ai.cx_low3)}건</div>
+                </div>
+                <div class="rounded-xl bg-teal-50/60 border border-teal-100 p-3">
+                  <div class="text-[11px] text-teal-800 font-semibold">🤖 AI 자체 해결률</div>
+                  <div class="text-lg font-bold text-teal-900 tnum mt-0.5">${ai.self_rate !== null ? ai.self_rate + "%" : "-"}</div>
+                  <div class="text-[10px] text-teal-700">채팅 ${ai.chat_rate !== null ? ai.chat_rate + "%" : "-"} · 톡톡 ${ai.naver_rate !== null ? ai.naver_rate + "%" : "-"}</div>
+                </div>
+                <div class="rounded-xl bg-amber-50/70 border border-amber-200/70 p-3">
+                  <div class="text-[11px] text-amber-800 font-semibold">🛠️ AI 문서 개선 실적</div>
+                  <div class="text-lg font-bold text-amber-900 tnum mt-0.5">${fmtNum(devAgg.done)}건</div>
+                  <div class="text-[10px] text-amber-700">완료율 ${devDoneRate !== null ? devDoneRate + "%" : "-"} · 평균 ${devAvgDays !== null ? devAvgDays + "일" : "-"}</div>
+                </div>
+              </div>
+              <div class="h-60">
+                <canvas id="kpiAiTrendChart"></canvas>
+              </div>
+            </div>
+
+            <!-- 2단계: 팀장/관리자 뷰 (ALF 모니터링 보드 실시간 연동) -->
+            <div class="lg:col-span-5 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm flex flex-col justify-between space-y-3">
               <div>
-                <h3 class="text-base font-bold text-zinc-900">🤖 [KPI 4 · AI] AI(ALF) 자체 처리율 & 답변 품질 추이 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
-                <p class="text-xs text-zinc-500 mt-0.5">목표: <b>AI 답변 품질 통과율(alfCxScore ≥ 4.0) 85%+</b> · <b>자체 처리율 45%+</b></p>
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <span class="inline-block text-[10px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full mb-1">2단계 · 수정 관리 (팀장 뷰)</span>
+                    <h3 class="text-base font-bold text-zinc-900">📋 발견된 AI 문제, 빠짐없이 고치고 있나?</h3>
+                  </div>
+                  <a href="https://docs.google.com/spreadsheets/d/1mxEyU4WRbGnOxu7cKnJyUowd3bpOFeXcNSfN2GyjsIA/edit" target="_blank" rel="noopener" class="text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg whitespace-nowrap">시트 열기 ↗</a>
+                </div>
+                <p class="text-xs text-zinc-500 mt-0.5">ALF 모니터링 보드 연동 (${esc(ctx.year)}년 선택 기간 기준 · 목표 완료율 95%+)</p>
+
+                <!-- 항목별 보강 분포 칩 -->
+                <div class="flex flex-wrap gap-1.5 mt-3">
+                  ${
+                    Object.entries(devAgg.cats).length
+                      ? Object.entries(devAgg.cats)
+                          .sort((a, b) => b[1] - a[1])
+                          .map(([k, v]) => `<span class="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 text-[11px] font-medium">${esc(k)} <b class="text-zinc-900">${fmtNum(v)}</b></span>`)
+                          .join("")
+                      : `<span class="text-xs text-zinc-400">해당 기간 보강 기록 없음</span>`
+                  }
+                </div>
               </div>
-            </div>
-            <div class="grid grid-cols-3 gap-3">
-              <div class="rounded-xl bg-violet-50/70 border border-violet-100 p-3">
-                <div class="text-[11px] text-violet-800 font-semibold">AI 답변 품질 (4.0+)</div>
-                <div class="text-lg font-extrabold text-violet-900 tnum mt-0.5">${ai.cx_pass_rate !== null ? ai.cx_pass_rate + "%" : "-"}</div>
-                <div class="text-[10px] text-violet-700">평가 ${fmtNum(ai.cx_eval)}건 · 저점(&lt;3) ${fmtNum(ai.cx_low3)}건</div>
+
+              <!-- 미완료(진행 중) 이슈 알림 리스트 -->
+              <div class="border-t border-zinc-100 pt-3 flex-1">
+                <div class="flex items-center justify-between mb-2">
+                  <span class="text-xs font-bold text-zinc-800">⏳ 미완료(진행 중) 이슈 <span class="text-rose-600">${fmtNum(devPendingList.length)}건</span></span>
+                  <span class="text-[10px] text-zinc-400">방치·누락 방지</span>
+                </div>
+                <div class="overflow-y-auto max-h-48 space-y-1.5">
+                  ${
+                    devPendingList.length
+                      ? devPendingList
+                          .slice(0, 8)
+                          .map(
+                            (it) => `
+                        <div class="rounded-lg bg-rose-50/60 border border-rose-100 p-2 text-xs flex items-start justify-between gap-2">
+                          <div class="min-w-0">
+                            <div class="flex items-center gap-1.5 text-[11px]">
+                              <span class="font-bold text-rose-700">#${esc(it.no)}</span>
+                              <span class="px-1.5 py-0.2 rounded bg-white border border-rose-200 text-zinc-700 text-[10px]">${esc(it.category)}</span>
+                              <span class="text-zinc-500">${esc(it.manager)} · ${esc(it.date)}</span>
+                            </div>
+                            <div class="text-zinc-800 mt-0.5 truncate" title="${esc(it.issue)}">${esc(it.issue || "(내용 미기재)")}</div>
+                          </div>
+                          ${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="text-[10px] font-semibold text-teal-700 hover:underline whitespace-nowrap">원문 ↗</a>` : ""}
+                        </div>`
+                          )
+                          .join("")
+                      : `<div class="rounded-xl bg-emerald-50/70 border border-emerald-100 p-4 text-center text-xs text-emerald-800 font-medium">✅ 현재 미완료(진행 중) AI 이슈가 없습니다!</div>`
+                  }
+                </div>
               </div>
-              <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
-                <div class="text-[11px] text-zinc-600 font-semibold">💬 채팅 자체 처리율</div>
-                <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${ai.chat_rate !== null ? ai.chat_rate + "%" : "-"}</div>
-                <div class="text-[10px] text-zinc-500">${fmtNum(ai.chat_cmp)} / ${fmtNum(ai.chat_in)}건</div>
-              </div>
-              <div class="rounded-xl bg-amber-50/70 border border-amber-200/70 p-3">
-                <div class="text-[11px] text-amber-800 font-semibold">🟢 톡톡 자체 처리율</div>
-                <div class="text-lg font-bold text-amber-900 tnum mt-0.5">${ai.naver_rate !== null ? ai.naver_rate + "%" : "-"}</div>
-                <div class="text-[10px] text-amber-700">${fmtNum(ai.naver_cmp)} / ${fmtNum(ai.naver_in)}건 (목표 42%+)</div>
-              </div>
-            </div>
-            <div class="h-56">
-              <canvas id="kpiAiTrendChart"></canvas>
             </div>
           </div>
 
-          <div class="lg:col-span-5 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-3">
-            <div>
-              <h3 class="text-base font-bold text-zinc-900">📌 AI → 상담사 이관 TOP 유형 (${esc(ctx.year)}년 누적)</h3>
-              <p class="text-xs text-zinc-500 mt-0.5">지식베이스·콘텐츠 개선 최우선 타겟</p>
+          <!-- 3단계 · 실무자 뷰 (핵심 이관 TOP 5 월별 AI 해결률 추이 + 신호등) -->
+          <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span class="inline-block text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full mb-1">3단계 · 우선순위 타겟 (실무자 뷰)</span>
+                <h3 class="text-base font-bold text-zinc-900">🎯 다음 주에 뭐부터 고쳐야 AI가 제일 빨리 똑똑해지나?</h3>
+                <p class="text-xs text-zinc-500 mt-0.5">상담원 이관이 가장 많은 핵심 5대 문의의 최근 4개월 AI 해결률 추이 · 🔴 정체/하락 항목부터 문서 집중 보강</p>
+              </div>
+              <div class="flex items-center gap-2 text-[11px] text-zinc-500">
+                <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">🟢 개선 중 (+3%p↑)</span>
+                <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold">🟡 유지</span>
+                <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold">🔴 집중 보강 필요</span>
+              </div>
             </div>
-            <div class="overflow-y-auto max-h-72">
+            <div class="overflow-x-auto">
               <table class="w-full text-xs">
-                <thead class="text-zinc-500 border-b border-zinc-200 bg-zinc-50/80 sticky top-0">
+                <thead class="text-zinc-500 border-b border-zinc-200 bg-zinc-50/80">
                   <tr>
-                    <th class="py-2 px-2 text-left">순위</th>
-                    <th class="py-2 px-2 text-left">상담 태그</th>
-                    <th class="py-2 px-2 text-right">이관 건수</th>
+                    <th class="py-2 px-3 text-left">핵심 문의 유형</th>
+                    ${recentCoreMonths.map((m) => `<th class="py-2 px-3 text-center">${esc(m.slice(5))}월</th>`).join("")}
+                    <th class="py-2 px-3 text-center">최근 흐름</th>
+                    <th class="py-2 px-3 text-center">액션 신호</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-zinc-100">
                   ${
-                    topTransferTags.length
-                      ? topTransferTags
-                          .slice(0, 12)
-                          .map(
-                            (t, i) => `
-                        <tr class="hover:bg-zinc-50">
-                          <td class="py-1.5 px-2 text-zinc-400 font-semibold">${i + 1}</td>
-                          <td class="py-1.5 px-2 text-zinc-800 font-medium">${esc(t.tag)}</td>
-                          <td class="py-1.5 px-2 text-right font-bold text-violet-700 tnum">${fmtNum(t.count)}건</td>
-                        </tr>`
-                          )
+                    coreTags.length && recentCoreMonths.length
+                      ? coreTags
+                          .map((ct) => {
+                            const cells = recentCoreMonths.map((m) => {
+                              const b = ct.by_month && ct.by_month[m];
+                              if (!b || !b.in) return { rate: null, txt: "-" };
+                              const r = +((b.cmp / b.in) * 100).toFixed(1);
+                              return { rate: r, txt: `${r}% <span class="text-[10px] text-zinc-400">(${b.cmp}/${b.in})</span>` };
+                            });
+                            const validRates = cells.map((c) => c.rate).filter((v) => v !== null);
+                            let diff = null;
+                            if (validRates.length >= 2) {
+                              diff = +(validRates[validRates.length - 1] - validRates[0]).toFixed(1);
+                            }
+                            const lastRate = validRates.length ? validRates[validRates.length - 1] : null;
+                            let badge = `<span class="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 font-semibold">-</span>`;
+                            if (diff !== null) {
+                              if (diff >= 3.0) {
+                                badge = `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">🟢 개선 중</span>`;
+                              } else if (diff <= -3.0 || (lastRate !== null && lastRate < 35)) {
+                                badge = `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">🔴 집중 보강</span>`;
+                              } else {
+                                badge = `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">🟡 유지</span>`;
+                              }
+                            }
+                            const diffTxt = diff === null ? "-" : (diff > 0 ? `<span class="text-emerald-700 font-bold">+${diff}%p</span>` : diff < 0 ? `<span class="text-rose-600 font-bold">${diff}%p</span>` : `<span class="text-zinc-500">0.0%p</span>`);
+                            return `
+                              <tr class="hover:bg-zinc-50">
+                                <td class="py-2 px-3 font-bold text-zinc-800">${esc(ct.label)} <span class="text-[10px] font-normal text-zinc-400 ml-1">${esc(ct.tag)}</span></td>
+                                ${cells.map((c) => `<td class="py-2 px-3 text-center tnum font-semibold text-zinc-700">${c.txt}</td>`).join("")}
+                                <td class="py-2 px-3 text-center tnum">${diffTxt}</td>
+                                <td class="py-2 px-3 text-center">${badge}</td>
+                              </tr>`;
+                          })
                           .join("")
-                      : `<tr><td colspan="3" class="py-6 text-center text-zinc-400">해당 연도 AI 이관 데이터가 없습니다.</td></tr>`
+                      : `<tr><td colspan="7" class="py-6 text-center text-zinc-400">핵심 태그 월별 데이터가 없습니다.</td></tr>`
                   }
                 </tbody>
               </table>
@@ -611,7 +738,7 @@
     if (chkP) chkP.addEventListener("change", (e) => { kpiDeductPromise = !!e.target.checked; renderKpi2027(); });
 
     renderValidChart(validMap, ctx.trendKeys, isWeek);
-    renderAiChart(aiMap, ctx.trendKeys, isWeek);
+    renderAiChart(aiMap, devMap, ctx.trendKeys, isWeek);
   }
 
   function renderValidChart(validMap, trendKeys, isWeek) {
@@ -687,67 +814,78 @@
     });
   }
 
-  function renderAiChart(aiMap, trendKeys, isWeek) {
+  function renderAiChart(aiMap, devMap, trendKeys, isWeek) {
     const canvas = document.getElementById("kpiAiTrendChart");
     if (!canvas || typeof Chart === "undefined") return;
     if (chartAiTrend) { chartAiTrend.destroy(); chartAiTrend = null; }
 
     const labels = trendKeys.map((k) => (isWeek ? k.replace(/^\d{4}-/, "") : k.slice(5) + "월"));
     const selfRates = [];
-    const naverRates = [];
     const cxPassRates = [];
+    const devCounts = [];
 
     for (const k of trendKeys) {
       const d = aiMap[k];
-      if (!d) {
-        selfRates.push(null); naverRates.push(null); cxPassRates.push(null);
-        continue;
-      }
-      selfRates.push(d.ai_inflow ? +((d.ai_completed / d.ai_inflow) * 100).toFixed(1) : null);
-      naverRates.push(d.naver_in ? +((d.naver_cmp / d.naver_in) * 100).toFixed(1) : null);
-      cxPassRates.push(d.cx_eval ? +((d.cx_pass4 / d.cx_eval) * 100).toFixed(1) : null);
+      selfRates.push(d && d.ai_inflow ? +((d.ai_completed / d.ai_inflow) * 100).toFixed(1) : null);
+      cxPassRates.push(d && d.cx_eval ? +((d.cx_pass4 / d.cx_eval) * 100).toFixed(1) : null);
+      const dv = !isWeek && devMap ? devMap[k] : null;
+      devCounts.push(dv ? dv.done || 0 : 0);
+    }
+
+    const datasets = [
+      {
+        type: "line",
+        label: "AI 답변 품질 (4점+) %",
+        data: cxPassRates,
+        borderColor: "#7c3aed",
+        backgroundColor: "rgba(124,58,237,0.08)",
+        borderWidth: 2.5,
+        tension: 0.25,
+        spanGaps: true,
+        pointRadius: 4,
+        yAxisID: "y",
+      },
+      {
+        type: "line",
+        label: "AI 자체 해결률 %",
+        data: selfRates,
+        borderColor: "#0f766e",
+        borderWidth: 2.5,
+        tension: 0.25,
+        pointRadius: 3.5,
+        yAxisID: "y",
+      },
+    ];
+    if (!isWeek) {
+      datasets.push({
+        type: "bar",
+        label: "문서 개선 완료 (건)",
+        data: devCounts,
+        backgroundColor: "rgba(245, 158, 11, 0.28)",
+        borderColor: "rgba(217, 119, 6, 0.75)",
+        borderWidth: 1,
+        borderRadius: 4,
+        yAxisID: "y1",
+        order: 3,
+      });
     }
 
     chartAiTrend = new Chart(canvas.getContext("2d"), {
-      type: "line",
-      data: {
-        labels,
-        datasets: [
-          {
-            label: "AI 답변 품질 통과율 (4.0+) %",
-            data: cxPassRates,
-            borderColor: "#7c3aed",
-            backgroundColor: "rgba(124,58,237,0.08)",
-            borderWidth: 2.5,
-            tension: 0.25,
-            spanGaps: true,
-            pointRadius: 4,
-          },
-          {
-            label: "전체 자체 처리율 %",
-            data: selfRates,
-            borderColor: "#0f766e",
-            borderWidth: 2.5,
-            tension: 0.25,
-            pointRadius: 3.5,
-          },
-          {
-            label: "네이버톡톡 자체 처리율 %",
-            data: naverRates,
-            borderColor: "#f59e0b",
-            borderDash: [4, 3],
-            borderWidth: 2,
-            tension: 0.25,
-            pointRadius: 3,
-          },
-        ],
-      },
+      type: "bar",
+      data: { labels, datasets },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         plugins: { legend: { position: "top", labels: { boxWidth: 12, font: { size: 11 } } } },
         scales: {
-          y: { suggestedMin: 20, max: 100, ticks: { callback: (v) => v + "%", font: { size: 11 } } },
+          y: { position: "left", suggestedMin: 20, max: 100, ticks: { callback: (v) => v + "%", font: { size: 11 } } },
+          y1: {
+            position: "right",
+            display: !isWeek,
+            beginAtZero: true,
+            grid: { drawOnChartArea: false },
+            ticks: { callback: (v) => v + "건", font: { size: 10 } },
+          },
           x: { ticks: { font: { size: 11 } } },
         },
       },

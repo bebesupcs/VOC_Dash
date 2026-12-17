@@ -769,6 +769,155 @@ def _scan_raw_excels_for_frt_and_alfcx(ai_by_month, ai_by_week, chat_week_map):
     return dict(valid_by_month), dict(valid_by_week)
 
 
+def _parse_kr_date_str(s):
+    s = str(s or "").strip()
+    m = re.search(r"(\d{2,4})[\.\년\-\s]+(\d{1,2})[\.\월\-\s]+(\d{1,2})", s)
+    if not m:
+        return ""
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if y < 100:
+        y += 2000
+    try:
+        return datetime(y, mo, d).strftime("%Y-%m-%d")
+    except Exception:
+        return ""
+
+
+ALF_BOARD_CSV_URL = "https://docs.google.com/spreadsheets/d/1mxEyU4WRbGnOxu7cKnJyUowd3bpOFeXcNSfN2GyjsIA/export?format=csv&gid=1161341563"
+CORE_AI_TAGS = [
+    ("단순/구매문의/교환-반품", "교환·반품"),
+    ("단순/구매문의/주문취소", "주문취소"),
+    ("단순/배송문의/배송", "배송 문의"),
+    ("단순/구매문의/이벤트-행사", "이벤트·행사"),
+    ("단순/제품문의/제품정보", "제품 정보"),
+]
+
+
+def _fetch_alf_monitoring_board():
+    """
+    ALF 모니터링 보드(구글 시트 실시간 CSV -> 실패 시 로컬 캐시 JSON 폴백) 파싱:
+    월별 등록/완료/미완료/평균 소요일/항목별 분포 + 미완료 이슈 리스트 반환.
+    """
+    import csv
+    import json
+
+    rows = []
+    # 1) 실시간 CSV 시도
+    try:
+        req = urllib.request.Request(ALF_BOARD_CSV_URL, headers={"User-Agent": "Mozilla/5.0"})
+        raw_txt = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", errors="ignore")
+        csv_rows = list(csv.reader(io.StringIO(raw_txt)))
+        # 헤더('NO.') 행 찾기
+        hdr_idx = next((i for i, r in enumerate(csv_rows[:15]) if any(str(c).strip().upper() == "NO." for c in r)), -1)
+        if hdr_idx >= 0:
+            # NO. 열 오프셋 계산 (보통 B열=1)
+            col0 = next((j for j, c in enumerate(csv_rows[hdr_idx]) if str(c).strip().upper() == "NO."), 1)
+            rows = [r[col0:] for r in csv_rows[hdr_idx + 1:]]
+    except Exception:
+        pass
+
+    # 2) 폴백: 로컬 캐시 JSON (B8:M280 기준, rows[0]가 헤더)
+    if not rows:
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for cand in [
+            os.path.join(base_dir, "data", "alf_monitoring_board_cache.json"),
+            "/app/data/alf_monitoring_board_cache.json",
+            r"X:\_개발소스_백업\최신소스\data\alf_monitoring_board_cache.json",
+        ]:
+            if os.path.exists(cand):
+                try:
+                    raw = json.load(open(cand, encoding="utf-8-sig"))
+                    arr = raw.get("values", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+                    if len(arr) > 1:
+                        rows = arr[1:]
+                        break
+                except Exception:
+                    pass
+
+    dev_by_month = {}
+    pending_items = []
+
+    def _empty_dev():
+        return {"total": 0, "done": 0, "pending": 0, "days_sum": 0.0, "days_cnt": 0, "cats": {}}
+
+    for r in rows:
+        if not r or len(r) < 8:
+            continue
+        padded = list(r) + [""] * 12
+        no, reg_s, mgr, link, issue, cat, detail, status, st_s, end_s, note, dur_s = padded[:12]
+        reg_dt = _parse_kr_date_str(reg_s)
+        end_dt = _parse_kr_date_str(end_s)
+        st_dt = _parse_kr_date_str(st_s)
+        eff_dt = end_dt or reg_dt
+        if not eff_dt or eff_dt < "2025-01-01":
+            continue
+        ym = eff_dt[:7]
+        st_clean = str(status or "").strip()
+        cat_clean = str(cat or "").strip() or "기타"
+        is_done = (st_clean == "완료")
+
+        b = dev_by_month.setdefault(ym, _empty_dev())
+        b["total"] += 1
+        b["cats"][cat_clean] = b["cats"].get(cat_clean, 0) + 1
+        if is_done:
+            b["done"] += 1
+            if st_dt and end_dt:
+                try:
+                    diff_d = max(0, (datetime.strptime(end_dt, "%Y-%m-%d") - datetime.strptime(st_dt, "%Y-%m-%d")).days)
+                    b["days_sum"] += diff_d
+                    b["days_cnt"] += 1
+                except Exception:
+                    pass
+        else:
+            b["pending"] += 1
+            pending_items.append(
+                {
+                    "no": str(no or "").strip(),
+                    "date": reg_dt or eff_dt,
+                    "ym": ym,
+                    "manager": str(mgr or "").strip(),
+                    "category": cat_clean,
+                    "issue": str(issue or "").strip().replace("\n", " ")[:80],
+                    "status": st_clean or "진행 중",
+                    "link": str(link or "").strip() if str(link or "").strip().startswith("http") else "",
+                }
+            )
+
+    pending_items.sort(key=lambda x: x["date"], reverse=True)
+    return dev_by_month, pending_items[:30]
+
+
+def _compute_core_ai_tags_monthly(conn):
+    """핵심 이관 TOP 5 태그별 월간 ALF 자체해결률 추이"""
+    cur = conn.cursor()
+    tag_keys = [t[0] for t in CORE_AI_TAGS]
+    tag_set = set(tag_keys)
+    by_tag = {t[0]: {"tag": t[0], "label": t[1], "by_month": {}} for t in CORE_AI_TAGS}
+
+    cur.execute(
+        """
+        SELECT substr(managedAt, 1, 7) as ym, tags,
+               SUM(CASE WHEN is_ai_inflow = 1 THEN 1 ELSE 0 END) as ai_in,
+               SUM(CASE WHEN is_ai_completed = 1 THEN 1 ELSE 0 END) as ai_cmp
+        FROM userchat
+        WHERE managedAt >= '2025-01-01'
+          AND is_ai_inflow = 1
+          AND tags IS NOT NULL AND TRIM(tags) != ''
+        GROUP BY ym, tags
+        """
+    )
+    for ym, tags_s, ai_in, ai_cmp in cur.fetchall():
+        if not ym:
+            continue
+        for part in [p.strip() for p in str(tags_s).split(",") if p.strip()]:
+            if part in tag_set:
+                bm = by_tag[part]["by_month"].setdefault(ym, {"in": 0, "cmp": 0})
+                bm["in"] += int(ai_in or 0)
+                bm["cmp"] += int(ai_cmp or 0)
+
+    return [by_tag[t[0]] for t in CORE_AI_TAGS]
+
+
 def compute_kpi_2027_analytics(conn, recontact_analytics=None):
     (
         csat_by_month,
@@ -781,6 +930,8 @@ def compute_kpi_2027_analytics(conn, recontact_analytics=None):
     ) = _compute_csat_and_ai_from_db(conn)
 
     valid_by_month, valid_by_week = _scan_raw_excels_for_frt_and_alfcx(ai_by_month, ai_by_week, chat_week_map)
+    ai_dev_by_month, ai_pending_items = _fetch_alf_monitoring_board()
+    ai_core_tags_monthly = _compute_core_ai_tags_monthly(conn)
 
     if recontact_analytics:
         m_rc = recontact_analytics.get("windows", {}).get("7d", {}).get("by_month", {})
@@ -820,9 +971,11 @@ def compute_kpi_2027_analytics(conn, recontact_analytics=None):
             "valid_answer_stretch_b": 99.0,
             "recontact_rate": 1.5,
             "recontact_stretch": 1.0,
-            "ai_quality_rate": 85.0,
+            "ai_quality_rate": 80.0,
             "ai_self_rate": 45.0,
             "ai_naver_rate": 42.0,
+            "ai_dev_done_rate": 95.0,
+            "ai_dev_monthly_target": 10,
         },
         "csat": {
             "by_month": csat_by_month,
@@ -837,5 +990,8 @@ def compute_kpi_2027_analytics(conn, recontact_analytics=None):
             "by_month": ai_by_month,
             "by_week": ai_by_week,
             "transfer_top_tags": transfer_tags_by_year,
+            "dev_by_month": ai_dev_by_month,
+            "pending_items": ai_pending_items,
+            "core_tags_monthly": ai_core_tags_monthly,
         },
     }
