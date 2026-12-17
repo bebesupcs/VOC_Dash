@@ -954,14 +954,20 @@ def generate_email_body_html(bdata, has_inline_img=False, excel_filename=""):
 
     inline_img_block = ""
     if has_inline_img:
+        img_zoom_url = f"http://bebesup-voc.synology.me:8080/report_images/VOC_report_{key}.png"
         inline_img_block = f"""
-      <!-- 4. 대시보드 공식 리포트 화면 이미지 (PDF 추출 화면 동일) -->
+      <!-- 4. 대시보드 공식 리포트 화면 이미지 (PDF 추출 화면 동일, 클릭 시 고화질 원본 확대) -->
       <div style="margin-bottom: 18px;">
         <div style="font-size: 13px; font-weight: 800; color: #0f766e; margin-bottom: 8px;">
           🖼️ 주간 VOC 종합 리포트 요약 화면 ({wom})
         </div>
         <div style="border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; background: #ffffff;">
-          <img src="cid:voc_report_img" alt="베베숲 주간 VOC 종합 리포트" style="display: block; width: 100%; height: auto;">
+          <a href="{img_zoom_url}" target="_blank" title="클릭하여 고화질 원본 이미지 크게 보기" style="display: block; text-decoration: none;">
+            <img src="cid:voc_report_img" alt="베베숲 주간 VOC 종합 리포트 (클릭 시 확대)" style="display: block; width: 100%; height: auto; cursor: zoom-in;">
+          </a>
+        </div>
+        <div style="text-align: right; margin-top: 5px; font-size: 11px; color: #64748b;">
+          🔍 <a href="{img_zoom_url}" target="_blank" style="color: #0f766e; text-decoration: underline;">이미지를 클릭하면 고화질 원본으로 크게 볼 수 있습니다.</a>
         </div>
       </div>
         """
@@ -1123,6 +1129,15 @@ def send_weekly_briefing_email(to_email, week_key=None, attach_pdf=True):
         report_png_bytes = generate_report_image_bytes(w_key)
         if report_png_bytes:
             print(f"[BRIEFING] 리포트 PNG 이미지 생성 성공 ({len(report_png_bytes):,} bytes)")
+            # 클릭 확대 보기용 고화질 원본 PNG를 dashboard/report_images/에 저장
+            try:
+                img_dir = PROJECT_ROOT / "dashboard" / "report_images"
+                img_dir.mkdir(parents=True, exist_ok=True)
+                img_file = img_dir / f"VOC_report_{w_key}.png"
+                img_file.write_bytes(report_png_bytes)
+                print(f"[BRIEFING] 확대 보기용 원본 PNG 저장 완료: {img_file}")
+            except Exception as save_err:
+                print(f"[BRIEFING] 원본 PNG 저장 경고: {save_err}")
     except Exception as img_err:
         print(f"[BRIEFING] 리포트 PNG 이미지 생성 경고: {img_err}")
 
