@@ -508,7 +508,7 @@
                 <span class="relative group inline-flex items-center cursor-help">
                   <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-zinc-200 text-zinc-700 text-[10px] font-bold">?</span>
                   <span class="hidden group-hover:block absolute right-0 bottom-full mb-1.5 w-64 p-2.5 rounded-xl bg-zinc-900 text-white text-[11px] leading-relaxed font-normal shadow-lg z-50 pointer-events-none">
-                    <b>연락 약속 누락(확인약속 미발신)이란?</b><br/>"확인 후 다시 연락드리겠다"고 안내했지만 먼저 연락하지 않아, 고객이 7일 안에 다시 문의한 건입니다. (유효 답변 실적에서 차감)
+                    <b>연락 약속 누락 차감 (24시간+ 미회신)</b><br/>"확인 후 다시 연락드리겠다"고 안내했지만 <b>24시간 이상</b> 먼저 연락하지 않아 고객이 다시 문의한 진짜 미회신 건만 차감합니다. (조기 재촉·단순 감사 인사 제외)
                   </span>
                 </span>
                 ${

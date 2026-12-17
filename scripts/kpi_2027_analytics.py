@@ -959,14 +959,41 @@ def compute_kpi_2027_analytics(conn, recontact_analytics=None):
     ai_core_tags_monthly = _compute_core_ai_tags_monthly(conn)
 
     if recontact_analytics:
-        m_rc = recontact_analytics.get("windows", {}).get("7d", {}).get("by_month", {})
-        for ym, d in m_rc.items():
-            if ym in valid_by_month:
-                valid_by_month[ym]["promise_fail"] = int(d.get("callback_no_ob", 0) or 0)
-        w_rc = recontact_analytics.get("windows", {}).get("7d", {}).get("by_week", {})
-        for wk, d in w_rc.items():
-            if wk in valid_by_week:
-                valid_by_week[wk]["promise_fail"] = int(d.get("callback_no_ob", 0) or 0)
+        # ① 24시간 이상 경과 + 단순 감사/자체해결 제외 "진짜 연락 약속 미회신" 건만 KPI 2 차감
+        cases_7d = recontact_analytics.get("windows", {}).get("7d", {}).get("cases", [])
+        if cases_7d:
+            pf_by_m = defaultdict(int)
+            pf_by_w = defaultdict(int)
+            for c in cases_7d:
+                if not c.get("is_callback_promise") or c.get("outbound_attempted"):
+                    continue
+                if float(c.get("hours") or 0) < 24.0:
+                    continue
+                issue_s = str(c.get("curr_issue") or "").strip()
+                if any(kw in issue_s for kw in ("답변 감사", "확인 안해주셔도", "따로 확인 안", "해결됐", "해결되었")):
+                    continue
+                ym_c = str(c.get("month") or "")
+                wk_c = str(c.get("week") or "")
+                yr_c = str(c.get("year") or "")
+                if ym_c:
+                    pf_by_m[ym_c] += 1
+                if wk_c:
+                    pf_by_w[_norm_week_key(yr_c, wk_c)] += 1
+            for ym, cnt in pf_by_m.items():
+                if ym in valid_by_month:
+                    valid_by_month[ym]["promise_fail"] = cnt
+            for wk, cnt in pf_by_w.items():
+                if wk in valid_by_week:
+                    valid_by_week[wk]["promise_fail"] = cnt
+        else:
+            m_rc = recontact_analytics.get("windows", {}).get("7d", {}).get("by_month", {})
+            for ym, d in m_rc.items():
+                if ym in valid_by_month:
+                    valid_by_month[ym]["promise_fail"] = int(d.get("callback_no_ob", 0) or 0)
+            w_rc = recontact_analytics.get("windows", {}).get("7d", {}).get("by_week", {})
+            for wk, d in w_rc.items():
+                if wk in valid_by_week:
+                    valid_by_week[wk]["promise_fail"] = int(d.get("callback_no_ob", 0) or 0)
 
     for bucket_map in [csat_by_month, csat_by_week]:
         for d in bucket_map.values():
