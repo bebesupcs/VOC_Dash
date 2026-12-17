@@ -19,6 +19,7 @@ import re
 import sqlite3
 import urllib.request
 from collections import defaultdict
+from datetime import datetime, timedelta
 
 CSAT_SHEET_ID = "1cktadhpuKUt_biWr1uUVpx0hAoInBHSMW8URhKAGfpc"
 CSAT_SHEET_XLSX_URL = f"https://docs.google.com/spreadsheets/d/{CSAT_SHEET_ID}/export?format=xlsx"
@@ -771,16 +772,15 @@ def _scan_raw_excels_for_frt_and_alfcx(ai_by_month, ai_by_week, chat_week_map):
 
 def _parse_kr_date_str(s):
     s = str(s or "").strip()
-    m = re.search(r"(\d{2,4})[\.\년\-\s]+(\d{1,2})[\.\월\-\s]+(\d{1,2})", s)
+    m = re.search(r"(\d{2,4})[.년\-\s]+(\d{1,2})[.월\-\s]+(\d{1,2})", s)
     if not m:
         return ""
     y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
     if y < 100:
         y += 2000
-    try:
-        return datetime(y, mo, d).strftime("%Y-%m-%d")
-    except Exception:
+    if not (2020 <= y <= 2035 and 1 <= mo <= 12 and 1 <= d <= 31):
         return ""
+    return f"{y:04d}-{mo:02d}-{d:02d}"
 
 
 ALF_BOARD_CSV_URL = "https://docs.google.com/spreadsheets/d/1mxEyU4WRbGnOxu7cKnJyUowd3bpOFeXcNSfN2GyjsIA/export?format=csv&gid=1161341563"
@@ -793,24 +793,23 @@ CORE_AI_TAGS = [
 ]
 
 
-def _fetch_alf_monitoring_board():
+def _fetch_alf_monitoring_board(date_week_map=None):
     """
     ALF 모니터링 보드(구글 시트 실시간 CSV -> 실패 시 로컬 캐시 JSON 폴백) 파싱:
-    월별 등록/완료/미완료/평균 소요일/항목별 분포 + 미완료 이슈 리스트 반환.
+    월별/주차별 등록/완료/미완료/평균 소요일/항목별 분포 + 미완료 이슈 리스트 반환.
     """
     import csv
     import json
 
+    date_week_map = date_week_map or {}
     rows = []
     # 1) 실시간 CSV 시도
     try:
         req = urllib.request.Request(ALF_BOARD_CSV_URL, headers={"User-Agent": "Mozilla/5.0"})
         raw_txt = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", errors="ignore")
         csv_rows = list(csv.reader(io.StringIO(raw_txt)))
-        # 헤더('NO.') 행 찾기
         hdr_idx = next((i for i, r in enumerate(csv_rows[:15]) if any(str(c).strip().upper() == "NO." for c in r)), -1)
         if hdr_idx >= 0:
-            # NO. 열 오프셋 계산 (보통 B열=1)
             col0 = next((j for j, c in enumerate(csv_rows[hdr_idx]) if str(c).strip().upper() == "NO."), 1)
             rows = [r[col0:] for r in csv_rows[hdr_idx + 1:]]
     except Exception:
@@ -835,6 +834,7 @@ def _fetch_alf_monitoring_board():
                     pass
 
     dev_by_month = {}
+    dev_by_week = {}
     pending_items = []
 
     def _empty_dev():
@@ -852,29 +852,41 @@ def _fetch_alf_monitoring_board():
         if not eff_dt or eff_dt < "2025-01-01":
             continue
         ym = eff_dt[:7]
+        wkey = date_week_map.get(eff_dt, "")
         st_clean = str(status or "").strip()
         cat_clean = str(cat or "").strip() or "기타"
         is_done = (st_clean == "완료")
 
-        b = dev_by_month.setdefault(ym, _empty_dev())
-        b["total"] += 1
-        b["cats"][cat_clean] = b["cats"].get(cat_clean, 0) + 1
-        if is_done:
-            b["done"] += 1
-            if st_dt and end_dt:
-                try:
-                    diff_d = max(0, (datetime.strptime(end_dt, "%Y-%m-%d") - datetime.strptime(st_dt, "%Y-%m-%d")).days)
+        diff_d = None
+        if is_done and st_dt and end_dt:
+            try:
+                from datetime import datetime as _dt
+                diff_d = max(0, (_dt.strptime(end_dt, "%Y-%m-%d") - _dt.strptime(st_dt, "%Y-%m-%d")).days)
+            except Exception:
+                diff_d = None
+
+        targets_b = [dev_by_month.setdefault(ym, _empty_dev())]
+        if wkey:
+            targets_b.append(dev_by_week.setdefault(wkey, _empty_dev()))
+
+        for b in targets_b:
+            b["total"] += 1
+            b["cats"][cat_clean] = b["cats"].get(cat_clean, 0) + 1
+            if is_done:
+                b["done"] += 1
+                if diff_d is not None:
                     b["days_sum"] += diff_d
                     b["days_cnt"] += 1
-                except Exception:
-                    pass
-        else:
-            b["pending"] += 1
+            else:
+                b["pending"] += 1
+
+        if not is_done:
             pending_items.append(
                 {
                     "no": str(no or "").strip(),
                     "date": reg_dt or eff_dt,
                     "ym": ym,
+                    "week": wkey,
                     "manager": str(mgr or "").strip(),
                     "category": cat_clean,
                     "issue": str(issue or "").strip().replace("\n", " ")[:80],
@@ -884,36 +896,40 @@ def _fetch_alf_monitoring_board():
             )
 
     pending_items.sort(key=lambda x: x["date"], reverse=True)
-    return dev_by_month, pending_items[:30]
+    return dev_by_month, dev_by_week, pending_items[:30]
 
 
 def _compute_core_ai_tags_monthly(conn):
-    """핵심 이관 TOP 5 태그별 월간 ALF 자체해결률 추이"""
+    """핵심 이관 TOP 5 태그별 월간·주차별 ALF 자체해결률 추이"""
     cur = conn.cursor()
     tag_keys = [t[0] for t in CORE_AI_TAGS]
     tag_set = set(tag_keys)
-    by_tag = {t[0]: {"tag": t[0], "label": t[1], "by_month": {}} for t in CORE_AI_TAGS}
+    by_tag = {t[0]: {"tag": t[0], "label": t[1], "by_month": {}, "by_week": {}} for t in CORE_AI_TAGS}
 
     cur.execute(
         """
-        SELECT substr(managedAt, 1, 7) as ym, tags,
+        SELECT substr(managedAt, 1, 7) as ym, substr(managedAt, 1, 4) as yr, week, tags,
                SUM(CASE WHEN is_ai_inflow = 1 THEN 1 ELSE 0 END) as ai_in,
                SUM(CASE WHEN is_ai_completed = 1 THEN 1 ELSE 0 END) as ai_cmp
         FROM userchat
         WHERE managedAt >= '2025-01-01'
           AND is_ai_inflow = 1
           AND tags IS NOT NULL AND TRIM(tags) != ''
-        GROUP BY ym, tags
+        GROUP BY ym, yr, week, tags
         """
     )
-    for ym, tags_s, ai_in, ai_cmp in cur.fetchall():
-        if not ym:
-            continue
+    for ym, yr, wk, tags_s, ai_in, ai_cmp in cur.fetchall():
+        wkey = _norm_week_key(yr, wk) if wk else ""
         for part in [p.strip() for p in str(tags_s).split(",") if p.strip()]:
             if part in tag_set:
-                bm = by_tag[part]["by_month"].setdefault(ym, {"in": 0, "cmp": 0})
-                bm["in"] += int(ai_in or 0)
-                bm["cmp"] += int(ai_cmp or 0)
+                if ym:
+                    bm = by_tag[part]["by_month"].setdefault(ym, {"in": 0, "cmp": 0})
+                    bm["in"] += int(ai_in or 0)
+                    bm["cmp"] += int(ai_cmp or 0)
+                if wkey:
+                    bw = by_tag[part]["by_week"].setdefault(wkey, {"in": 0, "cmp": 0})
+                    bw["in"] += int(ai_in or 0)
+                    bw["cmp"] += int(ai_cmp or 0)
 
     return [by_tag[t[0]] for t in CORE_AI_TAGS]
 
@@ -929,8 +945,17 @@ def compute_kpi_2027_analytics(conn, recontact_analytics=None):
         chat_week_map,
     ) = _compute_csat_and_ai_from_db(conn)
 
+    # 날짜(YYYY-MM-DD) -> 운영주차(YYYY-Wxx) 매핑 생성
+    cur = conn.cursor()
+    date_week_map = {}
+    for dt_s, yr_s, wk_s in cur.execute(
+        "SELECT substr(managedAt,1,10), substr(managedAt,1,4), week FROM userchat WHERE managedAt >= '2025-01-01' AND week IS NOT NULL GROUP BY 1,2,3"
+    ).fetchall():
+        if dt_s and wk_s:
+            date_week_map[dt_s] = _norm_week_key(yr_s, wk_s)
+
     valid_by_month, valid_by_week = _scan_raw_excels_for_frt_and_alfcx(ai_by_month, ai_by_week, chat_week_map)
-    ai_dev_by_month, ai_pending_items = _fetch_alf_monitoring_board()
+    ai_dev_by_month, ai_dev_by_week, ai_pending_items = _fetch_alf_monitoring_board(date_week_map)
     ai_core_tags_monthly = _compute_core_ai_tags_monthly(conn)
 
     if recontact_analytics:
@@ -991,6 +1016,7 @@ def compute_kpi_2027_analytics(conn, recontact_analytics=None):
             "by_week": ai_by_week,
             "transfer_top_tags": transfer_tags_by_year,
             "dev_by_month": ai_dev_by_month,
+            "dev_by_week": ai_dev_by_week,
             "pending_items": ai_pending_items,
             "core_tags_monthly": ai_core_tags_monthly,
         },

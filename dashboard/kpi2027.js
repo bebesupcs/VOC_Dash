@@ -246,14 +246,13 @@
         ? aiSelfOk
         : aiSelfOk && aiQualOk;
 
-    // ALF 모니터링 보드 기간 집계 (월 기준)
-    const devMap = (data.ai && data.ai.dev_by_month) || {};
-    const devMonthKeys = isWeek
-      ? Object.keys(devMap).filter((m) => m.startsWith(ctx.year + "-")).sort()
-      : ctx.keys.filter((m) => devMap[m]);
+    // ALF 모니터링 보드 기간 집계 (좌측 기간 필터 100% 연동: 주간/월간/분기/연간)
+    const devMap = isWeek
+      ? ((data.ai && data.ai.dev_by_week) || {})
+      : ((data.ai && data.ai.dev_by_month) || {});
     const devAgg = { total: 0, done: 0, pending: 0, days_sum: 0, days_cnt: 0, cats: {} };
-    for (const mk of devMonthKeys) {
-      const b = devMap[mk];
+    for (const dk of ctx.keys) {
+      const b = devMap[dk];
       if (!b) continue;
       devAgg.total += b.total || 0;
       devAgg.done += b.done || 0;
@@ -268,7 +267,14 @@
     const devAvgDays = devAgg.days_cnt ? +(devAgg.days_sum / devAgg.days_cnt).toFixed(1) : null;
     const devPendingList = ((data.ai && data.ai.pending_items) || []).filter((it) => !ctx.year || (it.ym || "").startsWith(ctx.year));
     const coreTags = (data.ai && data.ai.core_tags_monthly) || [];
-    const recentCoreMonths = (data.months || []).filter((m) => m.startsWith(ctx.year + "-")).slice(-4);
+    // 3단계도 좌측 기간 필터 기준 최근 4개 구간(주간=최근 4주, 월간/분기/연간=선택 구간 끝 기준 최근 4개월)
+    const corePeriods = (() => {
+      const lastKey = ctx.keys[ctx.keys.length - 1] || "";
+      const pool = isWeek ? (data.weeks || []) : (data.months || []);
+      const idx = pool.indexOf(lastKey);
+      if (idx >= 0) return pool.slice(Math.max(0, idx - 3), idx + 1);
+      return pool.filter((k) => k.startsWith(ctx.year + "-")).slice(-4);
+    })();
 
     const topTransferTags = (data.ai.transfer_top_tags && data.ai.transfer_top_tags[ctx.year]) || [];
     const lowItems = (data.csat.low_items || []).filter((it) => {
@@ -611,7 +617,7 @@
                   </div>
                   <a href="https://docs.google.com/spreadsheets/d/1mxEyU4WRbGnOxu7cKnJyUowd3bpOFeXcNSfN2GyjsIA/edit" target="_blank" rel="noopener" class="text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg whitespace-nowrap">시트 열기 ↗</a>
                 </div>
-                <p class="text-xs text-zinc-500 mt-0.5">ALF 모니터링 보드 연동 (${esc(ctx.year)}년 선택 기간 기준 · 목표 완료율 95%+)</p>
+                <p class="text-xs text-zinc-500 mt-0.5">ALF 모니터링 보드 연동 (${esc(ctx.label)} 기준 · 목표 완료율 95%+)</p>
 
                 <!-- 항목별 보강 분포 칩 -->
                 <div class="flex flex-wrap gap-1.5 mt-3">
@@ -665,7 +671,7 @@
               <div>
                 <span class="inline-block text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full mb-1">3단계 · 우선순위 타겟 (실무자 뷰)</span>
                 <h3 class="text-base font-bold text-zinc-900">🎯 다음 주에 뭐부터 고쳐야 AI가 제일 빨리 똑똑해지나?</h3>
-                <p class="text-xs text-zinc-500 mt-0.5">상담원 이관이 가장 많은 핵심 5대 문의의 최근 4개월 AI 해결률 추이 · 🔴 정체/하락 항목부터 문서 집중 보강</p>
+                <p class="text-xs text-zinc-500 mt-0.5">상담원 이관이 가장 많은 핵심 5대 문의의 ${isWeek ? "최근 4주" : "최근 4개월"} AI 해결률 추이 (${esc(ctx.label)} 기준 · 표본 부족 구간은 흐름 판정 제외)</p>
               </div>
               <div class="flex items-center gap-2 text-[11px] text-zinc-500">
                 <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">🟢 개선 중 (+3%p↑)</span>
@@ -678,29 +684,38 @@
                 <thead class="text-zinc-500 border-b border-zinc-200 bg-zinc-50/80">
                   <tr>
                     <th class="py-2 px-3 text-left">핵심 문의 유형</th>
-                    ${recentCoreMonths.map((m) => `<th class="py-2 px-3 text-center">${esc(m.slice(5))}월</th>`).join("")}
+                    ${corePeriods.map((p) => `<th class="py-2 px-3 text-center">${esc(isWeek ? p.replace(/^\d{4}-/, "") : p.slice(5) + "월")}</th>`).join("")}
                     <th class="py-2 px-3 text-center">최근 흐름</th>
                     <th class="py-2 px-3 text-center">액션 신호</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-zinc-100">
                   ${
-                    coreTags.length && recentCoreMonths.length
+                    coreTags.length && corePeriods.length
                       ? coreTags
                           .map((ct) => {
-                            const cells = recentCoreMonths.map((m) => {
-                              const b = ct.by_month && ct.by_month[m];
-                              if (!b || !b.in) return { rate: null, txt: "-" };
+                            const srcMap = isWeek ? (ct.by_week || {}) : (ct.by_month || {});
+                            const minN = isWeek ? 3 : 10;
+                            const cells = corePeriods.map((p) => {
+                              const b = srcMap[p];
+                              if (!b || !b.in) return { rate: null, stable: false, txt: "-" };
                               const r = +((b.cmp / b.in) * 100).toFixed(1);
-                              return { rate: r, txt: `${r}% <span class="text-[10px] text-zinc-400">(${b.cmp}/${b.in})</span>` };
+                              const stable = b.in >= minN;
+                              return {
+                                rate: r,
+                                stable,
+                                txt: stable
+                                  ? `${r}% <span class="text-[10px] text-zinc-400">(${b.cmp}/${b.in})</span>`
+                                  : `<span class="text-zinc-400">${r}% (${b.cmp}/${b.in})</span>`,
+                              };
                             });
-                            const validRates = cells.map((c) => c.rate).filter((v) => v !== null);
+                            const stableRates = cells.filter((c) => c.stable && c.rate !== null).map((c) => c.rate);
                             let diff = null;
-                            if (validRates.length >= 2) {
-                              diff = +(validRates[validRates.length - 1] - validRates[0]).toFixed(1);
+                            if (stableRates.length >= 2) {
+                              diff = +(stableRates[stableRates.length - 1] - stableRates[0]).toFixed(1);
                             }
-                            const lastRate = validRates.length ? validRates[validRates.length - 1] : null;
-                            let badge = `<span class="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 font-semibold">-</span>`;
+                            const lastRate = stableRates.length ? stableRates[stableRates.length - 1] : null;
+                            let badge = `<span class="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 font-semibold">표본 수집중</span>`;
                             if (diff !== null) {
                               if (diff >= 3.0) {
                                 badge = `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">🟢 개선 중</span>`;
@@ -720,7 +735,7 @@
                               </tr>`;
                           })
                           .join("")
-                      : `<tr><td colspan="7" class="py-6 text-center text-zinc-400">핵심 태그 월별 데이터가 없습니다.</td></tr>`
+                      : `<tr><td colspan="7" class="py-6 text-center text-zinc-400">핵심 태그 데이터가 없습니다.</td></tr>`
                   }
                 </tbody>
               </table>
@@ -828,7 +843,7 @@
       const d = aiMap[k];
       selfRates.push(d && d.ai_inflow ? +((d.ai_completed / d.ai_inflow) * 100).toFixed(1) : null);
       cxPassRates.push(d && d.cx_eval ? +((d.cx_pass4 / d.cx_eval) * 100).toFixed(1) : null);
-      const dv = !isWeek && devMap ? devMap[k] : null;
+      const dv = devMap ? devMap[k] : null;
       devCounts.push(dv ? dv.done || 0 : 0);
     }
 
@@ -855,9 +870,7 @@
         pointRadius: 3.5,
         yAxisID: "y",
       },
-    ];
-    if (!isWeek) {
-      datasets.push({
+      {
         type: "bar",
         label: "문서 개선 완료 (건)",
         data: devCounts,
@@ -867,8 +880,8 @@
         borderRadius: 4,
         yAxisID: "y1",
         order: 3,
-      });
-    }
+      },
+    ];
 
     chartAiTrend = new Chart(canvas.getContext("2d"), {
       type: "bar",
@@ -881,7 +894,7 @@
           y: { position: "left", suggestedMin: 20, max: 100, ticks: { callback: (v) => v + "%", font: { size: 11 } } },
           y1: {
             position: "right",
-            display: !isWeek,
+            display: true,
             beginAtZero: true,
             grid: { drawOnChartArea: false },
             ticks: { callback: (v) => v + "건", font: { size: 10 } },
