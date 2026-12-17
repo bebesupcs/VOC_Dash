@@ -3,6 +3,7 @@
 
   let kpiValidMode = "A"; // "A": 비전화(채팅·톡톡) 전용, "B": 전 채널 통합(전화 포함)
   let kpiDeductPromise = true;
+  let kpiExcludeNonFault = false; // true: 상담사 비과실(X) 저점 제외하고 순수 응대 CSAT 보기
   let chartValidTrend = null;
   let chartRecontactTrend = null;
   let chartAiTrend = null;
@@ -229,11 +230,49 @@
     const csatMap = isWeek ? (data.csat.by_week || {}) : (data.csat.by_month || {});
     const validMap = isWeek ? (data.valid_answer.by_week || {}) : (data.valid_answer.by_month || {});
     const aiMap = isWeek ? (data.ai.by_week || {}) : (data.ai.by_month || {});
+    const w7Rc =
+      window.VOC_DATA &&
+      window.VOC_DATA.RECONTACT_ANALYTICS &&
+      window.VOC_DATA.RECONTACT_ANALYTICS.windows &&
+      window.VOC_DATA.RECONTACT_ANALYTICS.windows["7d"];
+    const rcMap = w7Rc ? (isWeek ? (w7Rc.by_week || {}) : (w7Rc.by_month || {})) : {};
 
     const csat = aggregateCsat(csatMap, ctx.keys);
     const valid = aggregateValid(validMap, ctx.keys);
     const ai = aggregateAi(aiMap, ctx.keys);
     const rc = aggregateRecontact(ctx);
+
+    // 선택 기간 저점(1~3점) 내역 + 비과실(X) 제외 토글 계산
+    const allLowItems = (data.csat.low_items || []).filter((it) => {
+      if (isWeek) return ctx.keys.includes(it.week);
+      return ctx.keys.includes(it.ym);
+    });
+    const nonFaultLowItems = allLowItems.filter((it) => String(it.fault || "").trim().toUpperCase() === "X");
+    const nonFaultCnt = nonFaultLowItems.length;
+    if (kpiExcludeNonFault && nonFaultCnt > 0) {
+      for (const nf of nonFaultLowItems) {
+        const sc = Number(nf.score || 0);
+        const scKey = String(Math.max(1, Math.min(5, Math.round(sc))));
+        csat.resp = Math.max(0, csat.resp - 1);
+        csat.score_sum = Math.max(0, +(csat.score_sum - sc).toFixed(2));
+        if (csat.scores && csat.scores[scKey] > 0) csat.scores[scKey] -= 1;
+        if (nf.type === "클레임") {
+          csat.claim_resp = Math.max(0, csat.claim_resp - 1);
+          csat.claim_sum = Math.max(0, +(csat.claim_sum - sc).toFixed(2));
+        } else {
+          csat.simple_resp = Math.max(0, csat.simple_resp - 1);
+          csat.simple_sum = Math.max(0, +(csat.simple_sum - sc).toFixed(2));
+        }
+      }
+      csat.sat_rate = csat.resp ? +((csat.sat45 / csat.resp) * 100).toFixed(1) : null;
+      csat.avg_score = csat.resp ? +(csat.score_sum / csat.resp).toFixed(2) : null;
+      csat.simple_rate = csat.simple_resp ? +((csat.simple_sat45 / csat.simple_resp) * 100).toFixed(1) : null;
+      csat.claim_rate = csat.claim_resp ? +((csat.claim_sat45 / csat.claim_resp) * 100).toFixed(1) : null;
+      csat.resp_rate = csat.agent_handled ? +((csat.resp / csat.agent_handled) * 100).toFixed(2) : null;
+    }
+    const lowItems = kpiExcludeNonFault
+      ? allLowItems.filter((it) => String(it.fault || "").trim().toUpperCase() !== "X")
+      : allLowItems;
 
     const csatOk = csat.sat_rate !== null ? csat.sat_rate >= (targets.csat_rate || 85) : null;
     const validOk = valid.activeRate !== null ? valid.activeRate >= (targets.valid_answer_rate || 95) : null;
@@ -284,10 +323,6 @@
     })();
 
     const topTransferTags = (data.ai.transfer_top_tags && data.ai.transfer_top_tags[ctx.year]) || [];
-    const lowItems = (data.csat.low_items || []).filter((it) => {
-      if (isWeek) return ctx.keys.includes(it.week);
-      return ctx.keys.includes(it.ym);
-    });
 
     const trendUnitLabel = isWeek ? "최근 12주 추이" : `${ctx.year}년 월별 추이`;
 
@@ -406,8 +441,12 @@
               <h3 class="text-base font-bold text-zinc-900">⭐ [KPI 1] 상담 후 고객만족도 (CSAT) 상세 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(ctx.label)})</span></h3>
               <p class="text-xs text-zinc-500 mt-0.5">구글 시트(<code>[CX팀] 상담만족도조사</code>) + DB 자동 병합 · 목표: <b>만족률(4~5점) 85% / 평균 4.3점+</b></p>
             </div>
-            <div class="text-xs text-zinc-500">
-              기간 응답률: <b>${csat.resp_rate !== null ? csat.resp_rate + "%" : "-"}</b> (${fmtNum(csat.resp)} / ${fmtNum(csat.agent_handled)}건)
+            <div class="flex flex-wrap items-center gap-3 text-xs text-zinc-500">
+              <label class="inline-flex items-center gap-1.5 text-xs text-zinc-700 bg-amber-50/80 px-2.5 py-1.5 rounded-lg border border-amber-200 cursor-pointer">
+                <input type="checkbox" id="kpiExcludeNonFaultChk" ${kpiExcludeNonFault ? "checked" : ""} class="rounded text-amber-600" />
+                <span>상담사 비과실(X) 제외 보기 (<b>${fmtNum(nonFaultCnt)}건</b>)</span>
+              </label>
+              <span>기간 응답률: <b>${csat.resp_rate !== null ? csat.resp_rate + "%" : "-"}</b> (${fmtNum(csat.resp)} / ${fmtNum(csat.agent_handled)}건)</span>
             </div>
           </div>
 
@@ -805,9 +844,11 @@
     const btnA = document.getElementById("kpiValidBtnA");
     const btnB = document.getElementById("kpiValidBtnB");
     const chkP = document.getElementById("kpiDeductPromiseChk");
+    const chkNf = document.getElementById("kpiExcludeNonFaultChk");
     if (btnA) btnA.addEventListener("click", () => { kpiValidMode = "A"; renderKpi2027(); });
     if (btnB) btnB.addEventListener("click", () => { kpiValidMode = "B"; renderKpi2027(); });
     if (chkP) chkP.addEventListener("change", (e) => { kpiDeductPromise = !!e.target.checked; renderKpi2027(); });
+    if (chkNf) chkNf.addEventListener("change", (e) => { kpiExcludeNonFault = !!e.target.checked; renderKpi2027(); });
 
     renderValidChart(validMap, ctx.trendKeys, isWeek);
     renderRecontactChart(rcMap, ctx.trendKeys, isWeek);
