@@ -377,7 +377,17 @@
               <div class="text-sm font-bold text-zinc-900 mt-2">🤖 AI 상담 고도화 & 답변 품질</div>
               <div class="mt-2 flex items-baseline gap-2">
                 <span class="text-2xl font-extrabold text-violet-700 tnum">${ai.cx_pass_rate !== null ? ai.cx_pass_rate + "%" : (ai.self_rate !== null ? ai.self_rate + "%" : "-")}</span>
-                <span class="text-[11px] font-semibold text-zinc-500 inline-flex items-center gap-1 cursor-help" title="채널톡 공식 AI 자동 평가 점수(alfCxScore, 1~5점 중 4점 이상 통과 비율) · 채널톡 원본 엑셀 기준 자동 집계 (자체 임의 채점 아님)">${ai.cx_pass_rate !== null ? `채널톡 공식 품질 4점+ <span class="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-violet-100 text-violet-700 text-[9px] font-bold">?</span>` : "자체해결"}</span>
+                ${
+                  ai.cx_pass_rate !== null
+                    ? `<span class="relative group inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-500 cursor-help">
+                         <span>채널톡 공식 품질 4점+</span>
+                         <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-violet-100 text-violet-700 text-[10px] font-bold">?</span>
+                         <span class="hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-64 p-2.5 rounded-xl bg-zinc-900 text-white text-[11px] leading-relaxed font-normal shadow-lg z-50 pointer-events-none">
+                           <b>채널톡 공식 AI 평가 점수(alfCxScore)</b><br/>채널톡이 AI 대화를 1~5점으로 자동 채점한 공식 지표 중 4점 이상 비율입니다. (자체 임의 채점 아님 · 채널톡 원본 엑셀 기준)
+                         </span>
+                       </span>`
+                    : `<span class="text-[11px] font-semibold text-zinc-500">자체해결</span>`
+                }
               </div>
               <div class="text-[11px] text-zinc-500 mt-1">목표: <b>품질 80%+</b> · <b>해결 45%+</b> · <b>수정 95%+</b></div>
             </div>
@@ -592,10 +602,13 @@
                 </div>
               </div>
               <div class="grid grid-cols-3 gap-3">
-                <div class="rounded-xl bg-violet-50/70 border border-violet-100 p-3 cursor-help" title="채널톡 AI(ALF)가 모든 대화를 1~5점으로 자동 평가하는 공식 지표(alfCxScore) 중 4점 이상 통과 비율입니다. (채널톡 원본 엑셀 기준 자동 집계 · 자체 임의 채점 아님)">
+                <div class="relative group rounded-xl bg-violet-50/70 border border-violet-100 p-3 cursor-help">
                   <div class="text-[11px] text-violet-800 font-semibold flex items-center gap-1">
                     <span>AI 답변 품질 (4점+)</span>
-                    <span class="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-violet-200/80 text-violet-800 text-[9px] font-bold">?</span>
+                    <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-violet-200/80 text-violet-800 text-[10px] font-bold">?</span>
+                  </div>
+                  <div class="hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 p-2.5 rounded-xl bg-zinc-900 text-white text-[11px] leading-relaxed font-normal shadow-lg z-50 pointer-events-none">
+                    <b>채널톡 공식 AI 평가 점수(alfCxScore)</b><br/>채널톡 AI(ALF)가 대화를 1~5점으로 자동 평가한 공식 지표 중 4점 이상 통과 비율입니다.<br/><span class="text-zinc-300">※ 자체 임의 채점 아님 · 채널톡 원본 엑셀 기준</span>
                   </div>
                   <div class="text-lg font-extrabold text-violet-900 tnum mt-0.5">${ai.cx_pass_rate !== null ? ai.cx_pass_rate + "%" : "-"}</div>
                   <div class="text-[10px] text-violet-700">채널톡 공식 · 평가 ${fmtNum(ai.cx_eval)}건 · 저점 ${fmtNum(ai.cx_low3)}건</div>
