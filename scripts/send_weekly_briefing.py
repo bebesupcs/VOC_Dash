@@ -954,20 +954,14 @@ def generate_email_body_html(bdata, has_inline_img=False, excel_filename=""):
 
     inline_img_block = ""
     if has_inline_img:
-        img_zoom_url = f"http://bebesup-voc.synology.me:8080/report_images/VOC_report_{key}.png"
         inline_img_block = f"""
-      <!-- 4. 대시보드 공식 리포트 화면 이미지 (PDF 추출 화면 동일, 클릭 시 고화질 원본 확대) -->
+      <!-- 4. 대시보드 공식 리포트 화면 이미지 (링크 없이 순수 <img>로 삽입하여 메일 클라이언트 자체 확대 뷰어 지원) -->
       <div style="margin-bottom: 18px;">
         <div style="font-size: 13px; font-weight: 800; color: #0f766e; margin-bottom: 8px;">
           🖼️ 주간 VOC 종합 리포트 요약 화면 ({wom})
         </div>
         <div style="border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; background: #ffffff;">
-          <a href="{img_zoom_url}" target="_blank" title="클릭하여 고화질 원본 이미지 크게 보기" style="display: block; text-decoration: none;">
-            <img src="cid:voc_report_img" alt="베베숲 주간 VOC 종합 리포트 (클릭 시 확대)" style="display: block; width: 100%; height: auto; cursor: zoom-in;">
-          </a>
-        </div>
-        <div style="text-align: right; margin-top: 5px; font-size: 11px; color: #64748b;">
-          🔍 <a href="{img_zoom_url}" target="_blank" style="color: #0f766e; text-decoration: underline;">이미지를 클릭하면 고화질 원본으로 크게 볼 수 있습니다.</a>
+          <img src="cid:voc_report_img" alt="베베숲 주간 VOC 종합 리포트" style="display: block; width: 100%; max-width: 1080px; height: auto; margin: 0 auto;">
         </div>
       </div>
         """
@@ -977,8 +971,8 @@ def generate_email_body_html(bdata, has_inline_img=False, excel_filename=""):
     html = f"""<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"></head>
-<body style="margin: 0; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Segoe UI', Roboto, sans-serif; background-color: #f1f5f9;">
-  <div style="max-width: 780px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 16px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;">
+<body style="margin: 0; padding: 16px; font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Segoe UI', Roboto, sans-serif; background-color: #f1f5f9;">
+  <div style="width: 100%; max-width: 1140px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 16px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;">
     
     <!-- Top Header Banner -->
     <div style="background: linear-gradient(135deg, #0f766e 0%, #0d9488 100%); padding: 24px 26px; color: #ffffff;">
