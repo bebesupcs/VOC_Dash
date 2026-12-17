@@ -527,6 +527,7 @@ def _compute_csat_and_ai_from_db(conn):
                SUM(CASE WHEN is_ai_transferred = 1 THEN 1 ELSE 0 END) as ai_tr
         FROM userchat
         WHERE managedAt >= '2025-01-01'
+          AND COALESCE(__source_file, '') != 'API:Channel.io v5'
         GROUP BY ym, yr, week, med
         """
     )
@@ -914,6 +915,7 @@ def _compute_core_ai_tags_monthly(conn):
         FROM userchat
         WHERE managedAt >= '2025-01-01'
           AND is_ai_inflow = 1
+          AND COALESCE(__source_file, '') != 'API:Channel.io v5'
           AND tags IS NOT NULL AND TRIM(tags) != ''
         GROUP BY ym, yr, week, tags
         """
