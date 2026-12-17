@@ -210,6 +210,9 @@ def _fetch_csat_google_sheet():
                 idx_cmt = next((i for i, h in enumerate(header) if "의견" in h or "칭찬" in h), None)
                 idx_m_ch = next((i for i, h in enumerate(header) if h == "채널"), None)
                 idx_m_mgr = next((i for i, h in enumerate(header) if h == "담당자"), None)
+                idx_m_memo = next((i for i, h in enumerate(header) if h == "의견"), None)
+                idx_m_fault = next((i for i, h in enumerate(header) if "과실" in h), None)
+                idx_m_cause = next((i for i, h in enumerate(header) if "원인" in h), None)
                 for r in it:
                     if not r or idx_score is None or idx_score >= len(r) or r[idx_score] is None:
                         continue
@@ -242,8 +245,12 @@ def _fetch_csat_google_sheet():
                     uid_s = str(r[idx_uid] or "").strip() if (idx_uid is not None and idx_uid < len(r)) else ""
                     bad_s = str(r[idx_bad] or "").strip() if (idx_bad is not None and idx_bad < len(r)) else ""
                     cmt_s = str(r[idx_cmt] or "").strip() if (idx_cmt is not None and idx_cmt < len(r)) else ""
-                    reason_parts = [p for p in [bad_s, cmt_s] if p]
-                    reason_s = " / ".join(reason_parts)
+                    memo_s = str(r[idx_m_memo] or "").strip() if (idx_m_memo is not None and idx_m_memo < len(r)) else ""
+                    fault_s = str(r[idx_m_fault] or "").strip() if (idx_m_fault is not None and idx_m_fault < len(r)) else ""
+                    cause_s = str(r[idx_m_cause] or "").strip() if (idx_m_cause is not None and idx_m_cause < len(r)) else ""
+                    prefix_cause = f"[{cause_s}] " if cause_s else ""
+                    reason_parts = [p for p in [memo_s, bad_s, cmt_s] if p]
+                    reason_s = prefix_cause + " / ".join(reason_parts)
                     if "테스트" in reason_s or "test" in reason_s.lower() or uid_s.lower().startswith("test"):
                         continue
                     out.append(
@@ -254,7 +261,7 @@ def _fetch_csat_google_sheet():
                             "score": sc_val,
                             "chat_id": uid_s,
                             "reason": reason_s,
-                            "fault": "-",
+                            "fault": fault_s or "-",
                             "channel": eff_ch or "외부링크",
                         }
                     )
