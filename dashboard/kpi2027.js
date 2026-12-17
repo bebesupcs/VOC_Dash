@@ -828,6 +828,10 @@
       targetLine.push(95);
     }
 
+    const allVals = [...seriesA, ...seriesB].filter((v) => v !== null && v !== undefined);
+    const minVal = allVals.length ? Math.min(...allVals, 95) : 90;
+    const yMin = minVal >= 92 ? 90 : Math.max(0, Math.floor((minVal - 4) / 5) * 5);
+
     chartValidTrend = new Chart(canvas.getContext("2d"), {
       type: "line",
       data: {
@@ -841,8 +845,15 @@
             borderWidth: kpiValidMode === "A" ? 3 : 1.5,
             tension: 0.25,
             fill: kpiValidMode === "A",
-            pointRadius: 3.5,
-            datalabels: { display: false },
+            pointRadius: kpiValidMode === "A" ? 4.5 : 2.5,
+            datalabels: {
+              display: kpiValidMode === "A",
+              align: "bottom",
+              offset: 6,
+              color: "#0f766e",
+              font: { size: 10, weight: "bold" },
+              formatter: (v) => (v !== null && v !== undefined ? v.toFixed(1) + "%" : ""),
+            },
           },
           {
             label: "전화 포함 전체 %",
@@ -852,8 +863,15 @@
             borderWidth: kpiValidMode === "B" ? 3 : 1.5,
             tension: 0.25,
             fill: kpiValidMode === "B",
-            pointRadius: 3.5,
-            datalabels: { display: false },
+            pointRadius: kpiValidMode === "B" ? 4.5 : 2.5,
+            datalabels: {
+              display: kpiValidMode === "B",
+              align: "top",
+              offset: 5,
+              color: "#0369a1",
+              font: { size: 10, weight: "bold" },
+              formatter: (v) => (v !== null && v !== undefined ? v.toFixed(1) + "%" : ""),
+            },
           },
           {
             label: "목표 (95%)",
@@ -870,9 +888,10 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        layout: { padding: { top: 14, right: 8 } },
         plugins: { legend: { position: "top", labels: { boxWidth: 12, font: { size: 11 } } } },
         scales: {
-          y: { suggestedMin: 70, max: 100, ticks: { callback: (v) => v + "%", font: { size: 11 } } },
+          y: { min: yMin, max: 101, ticks: { stepSize: yMin >= 90 ? 2 : 5, callback: (v) => (v <= 100 ? v + "%" : ""), font: { size: 11 } } },
           x: { ticks: { font: { size: 11 } } },
         },
       },
