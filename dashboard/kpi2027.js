@@ -338,12 +338,12 @@
               <div class="text-sm font-bold text-zinc-900 mt-2">⚡ 24h 내 최초 유효 답변율</div>
               <div class="mt-2 flex items-baseline gap-2">
                 <span class="text-2xl font-extrabold text-teal-700 tnum">${valid.activeRate !== null ? valid.activeRate + "%" : "-"}</span>
-                <span class="text-[11px] font-semibold text-zinc-500">${kpiValidMode === "A" ? "안A 비전화" : "안B 전채널"}</span>
+                <span class="text-[11px] font-semibold text-zinc-500">${kpiValidMode === "A" ? "채팅·톡톡 기준" : "전화 포함 전체"}</span>
               </div>
-              <div class="text-[11px] text-zinc-500 mt-1">목표: <b>95% 이상</b> · 모수 ${fmtNum(valid.activeDenom)}건</div>
+              <div class="text-[11px] text-zinc-500 mt-1">목표: <b>95% 이상</b> · 전체 ${fmtNum(valid.activeDenom)}건</div>
             </div>
             <div class="mt-3 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
-              <span>지연 ${fmtNum(valid.delayCnt)} · 미응답 ${fmtNum(valid.np_no_ans)} · 미발신 ${fmtNum(valid.promise_fail)}</span>
+              <span>지연 ${fmtNum(valid.delayCnt)} · 미응답 ${fmtNum(valid.np_no_ans)} · 연락누락 ${fmtNum(valid.promise_fail)}</span>
             </div>
           </div>
 
@@ -488,55 +488,68 @@
           </div>
         </div>
 
-        <!-- 섹션 2: KPI 2 (24시간 내 최초 유효 답변율 — 안 A/B 토글) -->
+        <!-- 섹션 2: KPI 2 (24시간 내 최초 유효 답변율 — 쉬운 한글 표기) -->
         <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 class="text-base font-bold text-zinc-900">⚡ [KPI 2] 24시간(1영업일) 내 최초 유효 답변율 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
-              <p class="text-xs text-zinc-500 mt-0.5">영업시간(<code>InOperation</code>) 기준 · 주말/공휴일 자동 제외 · 종료(Closed) 및 프로세스 안내 보류(Snoozed) 기준</p>
+              <h3 class="text-base font-bold text-zinc-900">⚡ [KPI 2] 영업 1일(24시간) 내 첫 유효 답변율 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
+              <p class="text-xs text-zinc-500 mt-0.5">주말·공휴일 제외 영업시간 기준 · <b>상담 완료</b> 또는 <b>처리 절차 안내 후 보류</b> 건을 유효 답변으로 인정 (목표 <b>95% 이상</b>)</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <div class="inline-flex rounded-lg bg-zinc-100 p-0.5 border border-zinc-200">
-                <button type="button" id="kpiValidBtnA" class="px-3 py-1.5 rounded-md text-xs font-semibold transition ${kpiValidMode === "A" ? "bg-teal-700 text-white shadow-sm" : "text-zinc-600 hover:text-zinc-900"}">안 A · 비전화(채팅·톡톡)</button>
-                <button type="button" id="kpiValidBtnB" class="px-3 py-1.5 rounded-md text-xs font-semibold transition ${kpiValidMode === "B" ? "bg-teal-700 text-white shadow-sm" : "text-zinc-600 hover:text-zinc-900"}">안 B · 전 채널(전화 포함)</button>
+                <button type="button" id="kpiValidBtnA" class="px-3 py-1.5 rounded-md text-xs font-semibold transition ${kpiValidMode === "A" ? "bg-teal-700 text-white shadow-sm" : "text-zinc-600 hover:text-zinc-900"}">채팅·톡톡만 보기</button>
+                <button type="button" id="kpiValidBtnB" class="px-3 py-1.5 rounded-md text-xs font-semibold transition ${kpiValidMode === "B" ? "bg-teal-700 text-white shadow-sm" : "text-zinc-600 hover:text-zinc-900"}">전화 포함 전체 보기</button>
               </div>
-              <label class="inline-flex items-center gap-1.5 text-xs text-zinc-700 bg-zinc-50 px-2.5 py-1.5 rounded-lg border border-zinc-200 cursor-pointer">
-                <input type="checkbox" id="kpiDeductPromiseChk" ${kpiDeductPromise ? "checked" : ""} class="rounded text-teal-600" />
-                <span>확인약속 미발신 차감 (${fmtNum(valid.promise_fail)}건)</span>
-              </label>
+              <div class="inline-flex items-center gap-1.5 text-xs text-zinc-700 bg-zinc-50 px-2.5 py-1.5 rounded-lg border border-zinc-200">
+                <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input type="checkbox" id="kpiDeductPromiseChk" ${kpiDeductPromise ? "checked" : ""} class="rounded text-teal-600" />
+                  <span>연락 약속 누락 차감 (<b>${fmtNum(valid.promise_fail)}건</b>)</span>
+                </label>
+                <span class="relative group inline-flex items-center cursor-help">
+                  <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-zinc-200 text-zinc-700 text-[10px] font-bold">?</span>
+                  <span class="hidden group-hover:block absolute right-0 bottom-full mb-1.5 w-64 p-2.5 rounded-xl bg-zinc-900 text-white text-[11px] leading-relaxed font-normal shadow-lg z-50 pointer-events-none">
+                    <b>연락 약속 누락(확인약속 미발신)이란?</b><br/>"확인 후 다시 연락드리겠다"고 안내했지만 먼저 연락하지 않아, 고객이 7일 안에 다시 문의한 건입니다. (유효 답변 실적에서 차감)
+                  </span>
+                </span>
+                ${
+                  valid.promise_fail > 0
+                    ? `<button type="button" onclick="window.switchView && window.switchView('recontact')" class="ml-1 text-[11px] font-semibold text-teal-700 hover:underline">내역 확인 →</button>`
+                    : ""
+                }
+              </div>
             </div>
           </div>
 
           <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
             <div class="rounded-xl bg-teal-50/70 border border-teal-100 p-3">
-              <div class="text-[11px] text-teal-800 font-semibold">안 A (비전화)</div>
+              <div class="text-[11px] text-teal-800 font-semibold">채팅·톡톡 기준</div>
               <div class="text-lg font-extrabold text-teal-900 tnum mt-0.5">${valid.rateA !== null ? valid.rateA + "%" : "-"}</div>
-              <div class="text-[10px] text-teal-700">모수 ${fmtNum(valid.np_tot)}건</div>
+              <div class="text-[10px] text-teal-700">전체 ${fmtNum(valid.np_tot)}건</div>
             </div>
             <div class="rounded-xl bg-sky-50/70 border border-sky-100 p-3">
-              <div class="text-[11px] text-sky-800 font-semibold">안 B (전 채널)</div>
+              <div class="text-[11px] text-sky-800 font-semibold">전화 포함 전체</div>
               <div class="text-lg font-extrabold text-sky-900 tnum mt-0.5">${valid.rateB !== null ? valid.rateB + "%" : "-"}</div>
-              <div class="text-[10px] text-sky-700">모수 ${fmtNum(valid.np_tot + valid.ph_tot)}건</div>
+              <div class="text-[10px] text-sky-700">전체 ${fmtNum(valid.np_tot + valid.ph_tot)}건</div>
             </div>
             <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
-              <div class="text-[11px] text-zinc-500 font-medium">💬 채팅 1영업일 내</div>
+              <div class="text-[11px] text-zinc-500 font-medium">💬 채팅 당일 답변</div>
               <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${fmtPct(valid.chat_ok8, valid.chat_tot, 2)}</div>
-              <div class="text-[10px] text-zinc-500">${fmtNum(valid.chat_ok8)} / ${fmtNum(valid.chat_tot)}</div>
+              <div class="text-[10px] text-zinc-500">${fmtNum(valid.chat_ok8)} / ${fmtNum(valid.chat_tot)}건</div>
             </div>
             <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
-              <div class="text-[11px] text-zinc-500 font-medium">🟢 네이버톡톡 1영업일 내</div>
+              <div class="text-[11px] text-zinc-500 font-medium">🟢 네이버톡톡 당일 답변</div>
               <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${fmtPct(valid.naver_ok8, valid.naver_tot, 2)}</div>
-              <div class="text-[10px] text-zinc-500">${fmtNum(valid.naver_ok8)} / ${fmtNum(valid.naver_tot)}</div>
+              <div class="text-[10px] text-zinc-500">${fmtNum(valid.naver_ok8)} / ${fmtNum(valid.naver_tot)}건</div>
             </div>
             <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
-              <div class="text-[11px] text-zinc-500 font-medium">1영업일 내 종결 / 스누즈</div>
+              <div class="text-[11px] text-zinc-500 font-medium">당일 완료 / 처리 보류</div>
               <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${valid.close8Rate !== null ? valid.close8Rate + "%" : "-"}</div>
-              <div class="text-[10px] text-zinc-500">스누즈 전환 ${fmtNum(valid.np_snooze)}건</div>
+              <div class="text-[10px] text-zinc-500">안내 후 보류 ${fmtNum(valid.np_snooze)}건</div>
             </div>
             <div class="rounded-xl bg-zinc-50 border border-zinc-200/70 p-3">
-              <div class="text-[11px] text-zinc-500 font-medium">⚡ 영업 2시간 내 응답</div>
+              <div class="text-[11px] text-zinc-500 font-medium">⚡ 2시간 내 빠른 답변</div>
               <div class="text-lg font-bold text-zinc-900 tnum mt-0.5">${valid.rate2h !== null ? valid.rate2h + "%" : "-"}</div>
-              <div class="text-[10px] text-zinc-500">비전화 초고속 지표</div>
+              <div class="text-[10px] text-zinc-500">채팅·톡톡 빠른 응답</div>
             </div>
           </div>
 
@@ -821,7 +834,7 @@
         labels,
         datasets: [
           {
-            label: "안 A · 비전화(채팅·톡톡) %",
+            label: "채팅·톡톡 기준 %",
             data: seriesA,
             borderColor: "#0f766e",
             backgroundColor: "rgba(15,118,110,0.08)",
@@ -829,9 +842,10 @@
             tension: 0.25,
             fill: kpiValidMode === "A",
             pointRadius: 3.5,
+            datalabels: { display: false },
           },
           {
-            label: "안 B · 전 채널 통합 %",
+            label: "전화 포함 전체 %",
             data: seriesB,
             borderColor: "#0284c7",
             backgroundColor: "rgba(2,132,199,0.08)",
@@ -839,6 +853,7 @@
             tension: 0.25,
             fill: kpiValidMode === "B",
             pointRadius: 3.5,
+            datalabels: { display: false },
           },
           {
             label: "목표 (95%)",
@@ -848,6 +863,7 @@
             borderWidth: 1.5,
             pointRadius: 0,
             fill: false,
+            datalabels: { display: false },
           },
         ],
       },
