@@ -1679,9 +1679,12 @@ def create_fact_voc_view(conn):
         END AS voc_type,
 
         CASE
-            WHEN LOWER(TRIM(COALESCE(p.mediumName, ''))) = 'phonenumber'
+            WHEN LOWER(TRIM(COALESCE(p.mediumName, ''))) IN ('phonenumber', 'phone_number', 'phone')
+              OR LOWER(TRIM(COALESCE(p.mediumType, ''))) IN ('phone', 'phonenumber', 'phone_number')
                 THEN '콜'
-            ELSE '채팅'
+            WHEN LOWER(TRIM(COALESCE(p.mediumName, ''))) IN ('', 'native', 'appnavertalk', 'appkakao')
+                THEN '채팅'
+            ELSE '게시판'
         END AS channel_type,
 
         -- 태그/여정
@@ -1936,10 +1939,14 @@ def process_userchat(conn, df, path, sheet):
         alf_triggered = clean_text(get_value(row, cols["alfTriggered"]))
         raw_ai_status = clean_text(get_value(row, cols["ai_status"]))
 
+        # 기존 온라인 채팅 채널만 허용 (신규 연동 외부몰 게시판: appElevenst, appGs, appShinsegae, appSmartStore, oliveyoung 등 제외)
+        is_existing_chat_medium = (
+            medium_name in ("", "native", "appnavertalk", "appkakao")
+            and medium_type_l not in ("phonenumber", "phone_number", "phone")
+        )
         is_non_phone_inbound = (
             direction == "inbound"
-            and medium_name not in ("phonenumber", "phone_number", "phone")
-            and medium_type_l not in ("phonenumber", "phone_number", "phone")
+            and is_existing_chat_medium
         )
 
         is_ai_handled = is_non_phone_inbound and assignee_id == ""

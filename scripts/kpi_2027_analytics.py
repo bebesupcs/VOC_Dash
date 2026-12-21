@@ -555,7 +555,7 @@ def _compute_csat_and_ai_from_db(conn):
             if med == "appnavertalk":
                 d["naver_in"] += ai_in
                 d["naver_cmp"] += ai_cmp
-            elif med != "phonenumber":
+            elif med in ("", "native", "appkakao"):
                 d["chat_in"] += ai_in
                 d["chat_cmp"] += ai_cmp
 
@@ -683,7 +683,9 @@ def _scan_raw_excels_for_frt_and_alfcx(ai_by_month, ai_by_week, chat_week_map):
                 continue
 
             med = str(r[idx["mediumName"]] or "").strip().lower() if "mediumName" in idx else ""
-            ch = "전화" if med == "phonenumber" else ("네이버톡톡" if med == "appnavertalk" else "채팅")
+            if med not in ("", "native", "appnavertalk", "appkakao", "phonenumber", "phone_number", "phone"):
+                continue
+            ch = "전화" if med in ("phonenumber", "phone_number", "phone") else ("네이버톡톡" if med == "appnavertalk" else "채팅")
             is_missed_tag = any(k in tags for k in ["부재", "상담시간외", "인입후끊김"])
 
             targets_v = [valid_by_month[ym]]

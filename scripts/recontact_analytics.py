@@ -399,6 +399,9 @@ def compute_recontact_analytics(conn, min_date="2026-01-01"):
         mn_low = (r[8] or "").strip().lower()
         mt_low = (r[9] or "").strip().lower()
         is_phone_uc = mn_low in ("phonenumber", "phone_number", "phone") or mt_low in ("phonenumber", "phone_number", "phone")
+        # 기존 채팅/전화 외 채널톡 신규 연동 외부몰(게시판)은 재인입 모수에서 제외
+        if not is_phone_uc and mn_low not in ("", "native", "appnavertalk", "appkakao"):
+            continue
         src_file = str(r[23] or "")
 
         # ★ direction 누락/오적재 보정 (API 소스 또는 2025년 구버전 엑셀처럼 direction이 공란인 경우에만 적용! 2026년 엑셀 명시적 INBOUND는 유지):

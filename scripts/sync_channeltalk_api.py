@@ -614,9 +614,12 @@ def ensure_db_schema(conn):
             ELSE '단순'
         END AS voc_type,
         CASE
-            WHEN LOWER(TRIM(COALESCE(p.mediumName, ''))) = 'phonenumber'
-                THEN '유선'
-            ELSE '채팅'
+            WHEN LOWER(TRIM(COALESCE(p.mediumName, ''))) IN ('phonenumber', 'phone_number', 'phone')
+              OR LOWER(TRIM(COALESCE(p.mediumType, ''))) IN ('phone', 'phonenumber', 'phone_number')
+                THEN '콜'
+            WHEN LOWER(TRIM(COALESCE(p.mediumName, ''))) IN ('', 'native', 'appnavertalk', 'appkakao')
+                THEN '채팅'
+            ELSE '게시판'
         END AS channel_type,
         p.journey,
         p.tag_a,
@@ -810,10 +813,14 @@ def sync_user_chats(client, conn, sync_days_back=45, batch_size=200, full_sync=F
                 support_bot = source.get("supportBot")
                 is_workflow_triggered = bool(workflow or support_bot or chat.get("alfTriggered"))
 
+                # 기존 온라인 채팅 채널만 허용 (신규 연동 외부몰 게시판 제외)
+                is_existing_chat_medium = (
+                    medium_name in ("", "native", "appnavertalk", "appkakao")
+                    and contact_medium.lower() not in ("phonenumber", "phone_number", "phone")
+                )
                 is_non_phone_inbound = (
                     direction == "inbound"
-                    and medium_name not in ("phonenumber", "phone_number", "phone")
-                    and contact_medium.lower() not in ("phonenumber", "phone_number", "phone")
+                    and is_existing_chat_medium
                 )
 
                 # 상담원 실제 답변 발송 여부 (최초 답변 시각 또는 답변 횟수)

@@ -1295,7 +1295,7 @@ function getOperationalKpi(period) {
 
 
 
-    let handled_contacts = chats.filter((c) => c.is_in_hours && c.valid && c.channel !== "배송접수").length;
+    let handled_contacts = chats.filter((c) => c.is_in_hours && c.valid && !["배송접수", "게시판"].includes(c.channel)).length;
 
 
 
@@ -1303,11 +1303,11 @@ function getOperationalKpi(period) {
 
 
 
-    const repeat_contacts = chats.filter((c) => c.is_in_hours && c.is_repeat && c.channel !== "배송접수").length;
+    const repeat_contacts = chats.filter((c) => c.is_in_hours && c.is_repeat && !["배송접수", "게시판"].includes(c.channel)).length;
 
 
 
-    const after_hours_traffic = chats.filter((c) => !c.is_in_hours && c.channel !== "배송접수").length;
+    const after_hours_traffic = chats.filter((c) => !c.is_in_hours && !["배송접수", "게시판"].includes(c.channel)).length;
 
 
 
@@ -1821,8 +1821,8 @@ function aggregateAlf(period) {
 
 
 
-  // 전화 채널은 AI 상담 대상이 아니므로 순수 채팅 인입만 엄격 필터링
-  const chats = rawChats(period).filter((c) => c.valid && c.channel !== "전화" && (c.alfInflow || c.agent === "ALF (AI 상담)"));
+  // 전화/배송접수/게시판 채널은 AI 상담 대상이 아니므로 순수 채팅 인입만 엄격 필터링
+  const chats = rawChats(period).filter((c) => c.valid && !["전화", "배송접수", "게시판"].includes(c.channel) && (c.alfInflow || c.agent === "ALF (AI 상담)"));
   const totalInflow = chats.length;
 
   // 챗봇 자체해결 판별: 상담사 미이관 상태로 완결된 건 (agent가 ALF이거나 미배정 완결)

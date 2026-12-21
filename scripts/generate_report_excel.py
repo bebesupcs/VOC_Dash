@@ -1731,13 +1731,13 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
         agent = str(c.get("agent") or "").strip()
         return agent in ("ALF (AI 상담)", "ALF") or (c.get("alfResolved") and (not agent or agent == "미배정"))
 
-    cur_alf_chats = [c for c in get_chats_for_p(period_obj) if c.get("valid") and c.get("channel") != "전화" and (c.get("alfInflow") or c.get("agent") == "ALF (AI 상담)")]
+    cur_alf_chats = [c for c in get_chats_for_p(period_obj) if c.get("valid") and c.get("channel") not in ("전화", "배송접수", "게시판") and (c.get("alfInflow") or c.get("agent") == "ALF (AI 상담)")]
     alf_inflow = len(cur_alf_chats)
     alf_comp = len([c for c in cur_alf_chats if is_alf_comp(c)])
     alf_trans = alf_inflow - alf_comp
     alf_rate = (alf_comp / alf_inflow * 100) if alf_inflow > 0 else 0.0
 
-    prev_alf_chats = [c for c in get_chats_for_p(prev_period_obj) if c.get("valid") and c.get("channel") != "전화" and (c.get("alfInflow") or c.get("agent") == "ALF (AI 상담)")] if prev_period_obj else []
+    prev_alf_chats = [c for c in get_chats_for_p(prev_period_obj) if c.get("valid") and c.get("channel") not in ("전화", "배송접수", "게시판") and (c.get("alfInflow") or c.get("agent") == "ALF (AI 상담)")] if prev_period_obj else []
     prev_alf_inflow = len(prev_alf_chats)
     prev_alf_comp = len([c for c in prev_alf_chats if is_alf_comp(c)])
     prev_alf_trans = prev_alf_inflow - prev_alf_comp

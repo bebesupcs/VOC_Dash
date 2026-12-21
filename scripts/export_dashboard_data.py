@@ -463,7 +463,7 @@ def extract_dashboard_data(db_path, out_dir):
             COALESCE(tm.tag_a, f.tag_a) as tag_a,
             COALESCE(tm.tag_b, f.tag_b) as tag_b,
             COALESCE(tm.tag_c, f.tag_c) as tag_c,
-            f.channel_type, f.medium_type, f.direction,
+            f.channel_type, f.medium_type, f.medium_name, f.direction,
             f.is_ai_handled, f.alf_triggered, f.is_ai_inflow, f.is_ai_completed, f.is_ai_transferred,
             f.product_name, f.customer_issue, f.cs_action, f.profile_csat,
             f.mall_name, f.manufacture_date,
@@ -504,9 +504,12 @@ def extract_dashboard_data(db_path, out_dir):
         if str(journey).strip().lower() in ["nan", "none", "null", ""]:
             journey = "기타"
 
-        # 채널 분류: 전화, 챗봇(ALF), 상담사챗
+        # 채널 분류: 전화, 채팅, 게시판(채널톡 신규 연동 외부몰)
         ch_type = r["channel_type"] or ""
-        med_type = r["medium_type"] or ""
+        med_type = (r["medium_type"] or "").strip().lower()
+        med_name = (r["medium_name"] or "").strip().lower()
+        EXISTING_CHAT_MEDIUMS = {"", "native", "appnavertalk", "appkakao"}
+        PHONE_MEDIUMS = {"phonenumber", "phone_number", "phone"}
 
         cust_issue = (r["customer_issue"] or "").strip()
         if cust_issue.lower() in ["nan", "none", "null"]:
@@ -520,14 +523,41 @@ def extract_dashboard_data(db_path, out_dir):
 
         # 전화 여부 엄격 판별 (유선전화는 AI 상담 모수에서 100% 원천 배제)
         is_phone = (
-            ch_type in ["콜", "전화"]
-            or med_type in ["phone", "phoneNumber"]
+            ch_type in ["콜", "전화", "유선"]
+            or med_type in PHONE_MEDIUMS
+            or med_name in PHONE_MEDIUMS
             or full_tag.startswith("콜/")
+        )
+        # 기존 채팅 외 채널톡 신규 연동 외부몰(11번가/GS/신세계/스마트스토어/올리브영/API app 등)
+        is_board_channel = (
+            (not is_phone)
+            and (ch_type == "게시판" or med_name not in EXISTING_CHAT_MEDIUMS)
         )
         raw_dir = (r["direction"] or "").strip().upper()
 
+        # 클레임 / 단순 공식 분류 기준 (고객 여정 journey 기준 - 사용자 명시 지침)
+        # 1) 서비스 클레임: 고객 여정(journey)이 '사후관리/클레임'인 건
+        is_service_claim = (journey == "사후관리/클레임")
+
+        # 2) 순수 품질 클레임: 고객 여정(journey)이 '제품사용'인 건
+        is_quality_claim = (journey == "제품사용")
+
+        # 3) 배송 클레임: 고객 여정(journey)이 '배송/수령'이거나 tag_b == '배송'
+        is_delivery_claim = (journey == "배송/수령" or tag_b == "배송")
+
+        # 신규 연동 외부몰(게시판)은 구글 시트 게시판과 이중 집계되지 않도록 채팅/전화 모수에서 제외하되,
+        # 품질 클레임(제품사용) 건은 품질 클레임 집계/상세에 포함되도록 channel='게시판'으로 유지
+        if is_board_channel and not is_quality_claim:
+            continue
+
         if is_phone:
             channel = "전화"
+            direction = raw_dir if raw_dir in ["INBOUND", "OUTBOUND"] else "INBOUND"
+            alf_inflow = False
+            alf_resolved = False
+            alf_transferred = False
+        elif is_board_channel:
+            channel = "게시판"
             direction = raw_dir if raw_dir in ["INBOUND", "OUTBOUND"] else "INBOUND"
             alf_inflow = False
             alf_resolved = False
@@ -545,16 +575,6 @@ def extract_dashboard_data(db_path, out_dir):
             # 채팅 채널은 단일 '채팅'으로 일원화 (챗봇 ALF는 채팅 내 속성으로 관리)
             channel = "채팅"
             direction = raw_dir if raw_dir in ["INBOUND", "OUTBOUND"] else "INBOUND"
-
-        # 클레임 / 단순 공식 분류 기준 (고객 여정 journey 기준 - 사용자 명시 지침)
-        # 1) 서비스 클레임: 고객 여정(journey)이 '사후관리/클레임'인 건
-        is_service_claim = (journey == "사후관리/클레임")
-
-        # 2) 순수 품질 클레임: 고객 여정(journey)이 '제품사용'인 건
-        is_quality_claim = (journey == "제품사용")
-
-        # 3) 배송 클레임: 고객 여정(journey)이 '배송/수령'이거나 tag_b == '배송'
-        is_delivery_claim = (journey == "배송/수령" or tag_b == "배송")
 
         if is_service_claim:
             nature = "클레임"
@@ -1209,13 +1229,13 @@ def extract_dashboard_data(db_path, out_dir):
         in_hours_offered = in_hours_calls + in_hours_chats
         handled_offered = in_hours_calls_ans + in_hours_chats_handled
 
-        # 실응대 건수: 운영시간 내 처리 완료 건수 (일반 상담 + 재통화 포함, 배송접수 제외)
-        handled_contacts = sum(1 for c in w_chats if c.get("is_in_hours") and c.get("valid") and c.get("channel") != "배송접수")
+        # 실응대 건수: 운영시간 내 처리 완료 건수 (일반 상담 + 재통화 포함, 배송접수/게시판 제외)
+        handled_contacts = sum(1 for c in w_chats if c.get("is_in_hours") and c.get("valid") and c.get("channel") not in ("배송접수", "게시판"))
         if handled_offered > handled_contacts:
             handled_contacts = handled_offered
 
-        repeat_contacts = sum(1 for c in w_chats if c.get("is_in_hours") and c.get("is_repeat") and c.get("channel") != "배송접수")
-        after_hours_traffic = sum(1 for c in w_chats if not c.get("is_in_hours") and c.get("channel") != "배송접수")
+        repeat_contacts = sum(1 for c in w_chats if c.get("is_in_hours") and c.get("is_repeat") and c.get("channel") not in ("배송접수", "게시판"))
+        after_hours_traffic = sum(1 for c in w_chats if not c.get("is_in_hours") and c.get("channel") not in ("배송접수", "게시판"))
 
         ans_rate = min(100.0, round((handled_offered / in_hours_offered * 100), 1)) if in_hours_offered > 0 else 0.0
         call_ans_rate = min(100.0, round((in_hours_calls_ans / in_hours_calls * 100), 1)) if in_hours_calls > 0 else 0.0
