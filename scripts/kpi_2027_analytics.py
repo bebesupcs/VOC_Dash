@@ -590,13 +590,14 @@ def _compute_csat_and_ai_from_db(conn):
 def _scan_raw_excels_for_frt_and_alfcx(ai_by_month, ai_by_week, chat_week_map):
     valid_by_month = defaultdict(_empty_valid)
     valid_by_week = defaultdict(_empty_valid)
+    valid_delay_items = []
 
     if openpyxl is None:
-        return dict(valid_by_month), dict(valid_by_week)
+        return dict(valid_by_month), dict(valid_by_week), valid_delay_items
 
     roots = _find_data_roots()
     if not roots:
-        return dict(valid_by_month), dict(valid_by_week)
+        return dict(valid_by_month), dict(valid_by_week), valid_delay_items
     root = roots[0]
 
     files_to_scan = []
@@ -736,7 +737,12 @@ def _scan_raw_excels_for_frt_and_alfcx(ai_by_month, ai_by_week, chat_week_map):
                 if t_cls is None and "timeToFirstCloseInOperation" in idx:
                     t_cls = _to_float(r[idx["timeToFirstCloseInOperation"]])
 
-                has_snooze = ("snoozedAt" in idx and r[idx["snoozedAt"]] not in (None, ""))
+                t_snz = _to_float(r[idx["totalSnoozedTimeInOperation"]]) if "totalSnoozedTimeInOperation" in idx else 0.0
+                t_snz = t_snz or 0.0
+                has_snooze = ("snoozedAt" in idx and r[idx["snoozedAt"]] not in (None, "")) or (t_snz > 0)
+
+                # 스톱워치 공식: 순수 진행중 영업시간 = 최초 종료 - 총 보류 (미종료 건은 최초 답변 기준 폴백)
+                t_active = max(0.0, t_cls - t_snz) if t_cls is not None else t_op
 
                 if ch == "전화":
                     if not first_ans:
@@ -757,25 +763,45 @@ def _scan_raw_excels_for_frt_and_alfcx(ai_by_month, ai_by_week, chat_week_map):
                         if t_cls is not None and t_cls <= 28800:
                             vd["np_close8"] += 1
 
-                        if not first_ans:
+                        if not first_ans and t_cls is None:
                             vd["np_no_ans"] += 1
                         else:
                             if t_op is not None and t_op <= 7200:
                                 vd["np_ok2"] += 1
-                            if t_op is not None and t_op <= 28800:
+                            if t_active is not None and t_active <= 28800:
                                 vd["np_ok8"] += 1
                                 if ch == "채팅":
                                     vd["chat_ok8"] += 1
                                 else:
                                     vd["naver_ok8"] += 1
-                            elif t_op is not None and t_op <= 86400:
+                            elif t_active is not None and t_active <= 86400:
                                 vd["np_ok24"] += 1
                             else:
                                 vd["np_over24"] += 1
 
+                    # 지연(순수 진행중 > 8시간) 원문 리스트 수집 (2026년 이후)
+                    if yr_str >= "2026" and t_active is not None and t_active > 28800:
+                        raw_dt = r[idx["managedAt"]] if "managedAt" in idx else ""
+                        dt_s = str(raw_dt)[:10] if raw_dt else f"{ym}-01"
+                        valid_delay_items.append(
+                            {
+                                "date": dt_s,
+                                "ym": ym,
+                                "week": wkey,
+                                "chat_id": str(cid or ""),
+                                "channel": ch,
+                                "tags": str(tags or "")[:50],
+                                "fa_h": round(t_op / 3600.0, 1) if t_op is not None else None,
+                                "fc_h": round(t_cls / 3600.0, 1) if t_cls is not None else None,
+                                "sn_h": round(t_snz / 3600.0, 1),
+                                "act_h": round(t_active / 3600.0, 1),
+                            }
+                        )
+
         wb.close()
 
-    return dict(valid_by_month), dict(valid_by_week)
+    valid_delay_items.sort(key=lambda x: (x["date"], x["act_h"]), reverse=True)
+    return dict(valid_by_month), dict(valid_by_week), valid_delay_items[:300]
 
 
 def _parse_kr_date_str(s):
@@ -963,7 +989,7 @@ def compute_kpi_2027_analytics(conn, recontact_analytics=None):
         if dt_s and wk_s:
             date_week_map[dt_s] = _norm_week_key(yr_s, wk_s)
 
-    valid_by_month, valid_by_week = _scan_raw_excels_for_frt_and_alfcx(ai_by_month, ai_by_week, chat_week_map)
+    valid_by_month, valid_by_week, valid_delay_items = _scan_raw_excels_for_frt_and_alfcx(ai_by_month, ai_by_week, chat_week_map)
     ai_dev_by_month, ai_dev_by_week, ai_pending_items = _fetch_alf_monitoring_board(date_week_map)
     ai_core_tags_monthly = _compute_core_ai_tags_monthly(conn)
 
@@ -1046,6 +1072,7 @@ def compute_kpi_2027_analytics(conn, recontact_analytics=None):
         "valid_answer": {
             "by_month": valid_by_month,
             "by_week": valid_by_week,
+            "delay_items": valid_delay_items,
         },
         "ai": {
             "by_month": ai_by_month,

@@ -273,6 +273,10 @@
     const lowItems = kpiExcludeNonFault
       ? allLowItems.filter((it) => String(it.fault || "").trim().toUpperCase() !== "X")
       : allLowItems;
+    const validDelayItems = ((data.valid_answer && data.valid_answer.delay_items) || []).filter((it) => {
+      if (isWeek) return ctx.keys.includes(it.week);
+      return ctx.keys.includes(it.ym);
+    });
 
     const csatOk = csat.sat_rate !== null ? csat.sat_rate >= (targets.csat_rate || 85) : null;
     const validOk = valid.activeRate !== null ? valid.activeRate >= (targets.valid_answer_rate || 95) : null;
@@ -532,8 +536,16 @@
         <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 class="text-base font-bold text-zinc-900">⚡ [KPI 2] 영업 1일(24시간) 내 첫 유효 답변율 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
-              <p class="text-xs text-zinc-500 mt-0.5">주말·공휴일 제외 영업시간 기준 · <b>상담 완료</b> 또는 <b>처리 절차 안내 후 보류</b> 건을 유효 답변으로 인정 (목표 <b>95% 이상</b>)</p>
+              <div class="flex items-center gap-1.5">
+                <h3 class="text-base font-bold text-zinc-900">⚡ [KPI 2] 영업 1일(24시간) 내 첫 유효 답변율 <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
+                <span class="relative group inline-flex items-center cursor-help">
+                  <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold">?</span>
+                  <span class="hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 p-2.5 rounded-xl bg-zinc-900 text-white text-[11px] leading-relaxed font-normal shadow-lg z-50 pointer-events-none">
+                    <b>⏱️ 스톱워치 공식 (100% 채널톡 Raw 엑셀 기준)</b><br/><b>순수 진행중 영업시간 = 최초 종료 - 총 보류 시간 ≤ 8시간</b><br/>• 보류(스누즈)는 일시정지 처리되어 N번 재보류해도 억울한 탈락 0%<br/>• "확인중"만 치고 진행중으로 8시간 넘게 방치한 건만 정확히 지연 적발
+                  </span>
+                </span>
+              </div>
+              <p class="text-xs text-zinc-500 mt-0.5">주말·공휴일 제외 영업시간 기준 · <b>순수 진행중 시간(최초 종료 − 총 보류) ≤ 8시간</b> (목표 <b>95% 이상</b>)</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <div class="inline-flex rounded-lg bg-zinc-100 p-0.5 border border-zinc-200">
@@ -595,6 +607,54 @@
 
           <div class="h-60">
             <canvas id="kpiValidTrendChart"></canvas>
+          </div>
+
+          <!-- 선택 기간 지연(순수 진행중 8시간 초과) 원문 리스트 -->
+          <div class="border-t border-zinc-100 pt-3">
+            <div class="flex items-center justify-between mb-2">
+              <div class="text-xs font-bold text-zinc-700">⚠️ 선택 기간 지연(순수 진행중 8시간 초과) 상담 내역 <span class="text-rose-600">${fmtNum(validDelayItems.length)}건</span></div>
+              <span class="text-[10px] text-zinc-400">원문 클릭으로 지연 원인(확인 지연·종료 누락·보류 미전환) 바로 점검</span>
+            </div>
+            <div class="overflow-y-auto max-h-52 border border-zinc-200/70 rounded-xl">
+              <table class="w-full text-xs">
+                <thead class="bg-zinc-50 text-zinc-500 border-b border-zinc-200 sticky top-0">
+                  <tr>
+                    <th class="py-1.5 px-2.5 text-left">일자</th>
+                    <th class="py-1.5 px-2 text-center">채널</th>
+                    <th class="py-1.5 px-2 text-left">상담 태그</th>
+                    <th class="py-1.5 px-2 text-right">최초 답변</th>
+                    <th class="py-1.5 px-2 text-right">총 보류</th>
+                    <th class="py-1.5 px-2 text-right">순수 진행중</th>
+                    <th class="py-1.5 px-2 text-center">원문</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-100">
+                  ${
+                    validDelayItems.length
+                      ? validDelayItems
+                          .slice(0, 20)
+                          .map(
+                            (it) => `
+                        <tr class="hover:bg-zinc-50">
+                          <td class="py-1.5 px-2.5 text-zinc-600 tnum">${esc(it.date)}</td>
+                          <td class="py-1.5 px-2 text-center text-zinc-700">${esc(it.channel)}</td>
+                          <td class="py-1.5 px-2 text-zinc-700 truncate max-w-[200px]">${esc(it.tags || "-")}</td>
+                          <td class="py-1.5 px-2 text-right text-zinc-500 tnum">${it.fa_h !== null ? it.fa_h + "h" : "-"}</td>
+                          <td class="py-1.5 px-2 text-right text-zinc-500 tnum">${it.sn_h}h</td>
+                          <td class="py-1.5 px-2 text-right font-bold text-rose-600 tnum">${it.act_h}h</td>
+                          <td class="py-1.5 px-2 text-center">${
+                            it.chat_id
+                              ? `<a href="https://channel.works/bebesup/user-chats/${encodeURIComponent(it.chat_id)}" target="_blank" rel="noopener" class="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 text-[11px] font-semibold">🔗 원문</a>`
+                              : `<span class="text-zinc-300">-</span>`
+                          }</td>
+                        </tr>`
+                          )
+                          .join("")
+                      : `<tr><td colspan="7" class="py-5 text-center text-zinc-400">선택 기간 내 순수 진행중 8시간 초과 지연 건이 없습니다.</td></tr>`
+                  }
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
 
