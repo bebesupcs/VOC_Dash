@@ -28,14 +28,26 @@
 
 ---
 
-## 3. 핵심 아키텍처 및 주요 스크립트
+## 3. 핵심 아키텍처 및 주요 스크립트 (`scripts/` 카테고리 구조)
 
-- **`scripts/fast_unified_sync.py`**: 배송, 게시판, 채널톡, DB 갱신, `data.js` 내보내기, 백업까지 한 번에 실행하는 메인 동기화 파이프라인.
-- **`scripts/sync_gdrive_board.py`**: 구글 스프레드시트 수기접수 데이터를 가져와서 `templates/게시판_통합운영_template.xlsx`의 폰트/너비/테두리/수식을 보존하며 셀 데이터만 갱신.
-- **`scripts/run_dashboard_server.py`**: 포트 8080 웹 서버 및 REST API (인증, 동기화, 리포트 출력, 감사 로그).
-- **`scripts/export_dashboard_data.py`**: SQLite DB에서 대시보드 프론트엔드 캐시(`data.js`, `data.json`) 고속 추출.
-- **`scripts/generate_report_excel.py`**: 공식 보고용 다중 시트 종합 엑셀 리포트 생성기.
-- **`scripts/backup_source_code.py`**: `git push nas main` 및 `git push origin main`, 파일 미러링 수행.
+최상위 진입점(`scripts/run_dashboard_server.py`, `scripts/fast_unified_sync.py`, `scripts/run_unified_sync.py`)은 Docker·배치·스케줄러 호환을 유지하며, 실제 모듈은 4개 카테고리 폴더로 관리합니다. (※ Power BI는 미사용 확정, 레거시 `vw_standard_meet` 및 `exports/` 제거 완료)
+
+- **`scripts/core/` (공통 기반)**:
+  - `voc_paths.py`: Docker(`/data`), NAS(`/volume1/...`), Windows(`X:\...`) 공통 경로 해석 및 패키지 경로 등록.
+  - `db_views.py`: `fact_voc` 뷰 정의 및 SQLite 성능 인덱스(13개) 단일 관리.
+  - `employee_auth.py`: 임직원 OTP 인증 및 보안 감사 로그.
+- **`scripts/ingest/` (수집·적재)**:
+  - `fast_unified_sync.py`: 태그 마스터, 배송, 게시판, 채널톡(엑셀/API), 대시보드 추출, 백업까지 일괄 실행하는 메인 파이프라인.
+  - `sync_gdrive_board.py`: 구글 스프레드시트 수기접수 데이터를 `templates/게시판_통합운영_template.xlsx` 서식을 100% 보존하며 갱신.
+  - `import_channeltalk_db.py`, `import_boards.py`, `import_shipments.py`, `sync_channeltalk_api.py`, `sync_gdrive_photos.py`, `sync_tag_master.py`, `sync_survey_keys.py`.
+- **`scripts/analytics/` (분석·출력)**:
+  - `export_dashboard_data.py`: SQLite DB(`fact_voc` 등)에서 프론트엔드 캐시(`data.js`, `data.json`) 고속 추출.
+  - `generate_report_excel.py`: 공식 보고용 다중 시트 종합 엑셀 리포트 생성기.
+  - `kpi_2027_analytics.py`, `recontact_analytics.py`, `send_weekly_briefing.py`.
+- **`scripts/ops/` (서버·백업)**:
+  - `run_dashboard_server.py`: 포트 8080 웹 서버 및 REST API.
+  - `backup_source_code.py`: `git push nas main`, `git push origin main`, `X:\_개발소스_백업\최신소스` 재귀 미러링 및 삭제 파일 정리.
+  - `backup_sync_nas_to_local.py`: NAS → `D:\VOC_SHARE` 로컬 2차 백업.
 
 ---
 

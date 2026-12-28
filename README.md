@@ -36,15 +36,32 @@ D:\dev\VOC리포트 (GitHub: bebesupcs/VOC_Dash)
 │   ├── engine.js            # 데이터 필터링, 차트 연산 및 집계 엔진
 │   ├── data.js              # 대시보드 실데이터 캐시 (JS 객체 형태)
 │   └── data.json            # 대시보드 실데이터 JSON
-├── scripts/                 # 데이터 처리 및 서버 백엔드 파이썬 스크립트
-│   ├── run_dashboard_server.py # 24시간 항시 가동 웹 서버 및 REST API 라우터
-│   ├── fast_unified_sync.py    # 전체 옴니채널 통합 고속 동기화 오케스트레이터
-│   ├── sync_channeltalk_api.py # 채널톡 Open API v5 연동 모듈
-│   ├── sync_gdrive_board.py    # 구글 스프레드시트 게시판 수기접수 연동 모듈
-│   ├── export_dashboard_data.py# SQLite DB -> data.js / data.json 고속 추출기
-│   ├── generate_report_excel.py# 공식 VOC 종합 엑셀 리포트 생성기
-│   ├── employee_auth.py        # 사내 임직원 OTP 인증 및 보안 감사 로그 모듈
-│   └── backup_source_code.py   # 소스 코드 NAS 및 GitHub 자동 백업 모듈
+├── scripts/                     # 데이터 처리 및 서버 백엔드 (카테고리별 구조화)
+│   ├── run_dashboard_server.py  # [진입점] Docker / start_dashboard.bat 호환 (→ ops/)
+│   ├── fast_unified_sync.py     # [진입점] 통합 자동동기화 배치 호환 (→ ingest/)
+│   ├── run_unified_sync.py      # [진입점] 구 작업 스케줄러 하위 호환 (→ ingest/)
+│   ├── core/                    # 공통 기반 (경로, 인증, DB 뷰/인덱스)
+│   │   ├── voc_paths.py         # Docker/NAS/Windows 공통 경로 해석
+│   │   ├── db_views.py          # fact_voc 뷰 및 SQLite 인덱스 단일 관리
+│   │   └── employee_auth.py     # 사내 임직원 OTP 인증 및 감사 로그
+│   ├── ingest/                  # 데이터 수집 & DB 적재
+│   │   ├── fast_unified_sync.py # 전체 옴니채널 고속 증분 동기화 오케스트레이터
+│   │   ├── import_channeltalk_db.py / import_boards.py / import_shipments.py
+│   │   ├── sync_channeltalk_api.py  # 채널톡 Open API v5 실시간 연동
+│   │   ├── sync_gdrive_board.py     # 구글 시트 게시판 수기접수 서식보존 연동
+│   │   ├── sync_gdrive_photos.py    # 구글 드라이브 클레임 사진 동기화
+│   │   ├── sync_tag_master.py       # 구글 시트 태그 마스터(168개) 동기화
+│   │   └── sync_survey_keys.py      # CSAT 설문 키 동기화
+│   ├── analytics/               # 대시보드 추출, 분석, 엑셀 리포트, 주간 브리핑
+│   │   ├── export_dashboard_data.py # SQLite(fact_voc) → data.js / data.json 추출
+│   │   ├── kpi_2027_analytics.py    # KPI 분석 모듈
+│   │   ├── recontact_analytics.py   # 재인입 분석 모듈
+│   │   ├── generate_report_excel.py # 공식 VOC 종합 엑셀 리포트 생성기
+│   │   └── send_weekly_briefing.py  # 주간 브리핑 이메일 발송
+│   └── ops/                     # 웹 서버 & 백업 운영
+│       ├── run_dashboard_server.py  # 포트 8080 웹 서버 및 REST API
+│       ├── backup_source_code.py    # GitHub 및 NAS 3중 소스 백업
+│       └── backup_sync_nas_to_local.py # NAS → D:\VOC_SHARE 로컬 백업 미러링
 ├── templates/               # 원본 서식 디자인 엑셀 템플릿 보관소
 │   └── 게시판_통합운영_template.xlsx
 ├── config/                  # 시스템 연동 설정 파일 (임직원 명부, 채널톡 설정)
@@ -76,17 +93,45 @@ python scripts/run_dashboard_server.py
 
 ### 3. 데이터 동기화 수동 실행
 ```bash
-python scripts/fast_unified_sync.py
+python scripts/fast_unified_sync.py --sync-api
 ```
-- 채널톡, CTI, 배송, 구글 시트 게시판을 순차 점검하여 변경분을 DB에 반영하고 화면 데이터를 새로고침합니다.
-- 동기화 완료 후 GitHub 및 NAS로 소스 코드가 자동 백업됩니다.
+- 채널톡(엑셀/API), 배송, 구글 시트 게시판·태그 마스터를 순차 점검하여 변경분을 DB에 반영하고 화면 데이터(`data.js`, `data.json`)를 새로고침합니다.
+- 동기화 완료 후 `D:\VOC_SHARE` 및 NAS/GitHub로 자동 백업됩니다.
 
 ### 4. NAS 서버 반영 (운영 배포)
-코드를 수정하여 GitHub에 푸시한 후, Synology NAS에 반영할 때는:
+코드를 수정하여 GitHub 및 NAS에 푸시한 후, Synology NAS에 반영할 때는:
 1. **Container Manager** 접속
 2. **프로젝트** ➔ `voc-dashboard` 선택
-3. **[작업] ➔ [빌드]** (또는 중지 후 재시작) 클릭
-컨테이너가 최신 코드를 즉시 로드하여 서비스에 반영합니다.
+3. 파이썬/대시보드 코드만 수정한 경우: 컨테이너 **재시작** (마운트된 `최신소스` 즉시 반영)
+4. `Dockerfile` 또는 `requirements.txt`가 변경된 경우: **[작업] ➔ [빌드]** 클릭
+
+---
+
+## 🔑 외부 연동 및 설정 위치 (인수인계 필수)
+
+| 항목 | 위치 | 비고 |
+| :--- | :--- | :--- |
+| **채널톡 Open API 키** | `config/channeltalk_config.json` | Access Key / Secret (외부 유출 주의) |
+| **임직원 인증 / 권한** | `config/auth_config.json`, `employee_directory.json` | OTP 인증 및 메뉴 권한 |
+| **게시판 구글 시트** | `scripts/ingest/sync_gdrive_board.py` (`SHEET_ID`) | 서식 원본: `templates/게시판_통합운영_template.xlsx` |
+| **태그 마스터 구글 시트** | `scripts/ingest/sync_tag_master.py` (`SHEET_CSV_URL`) | 168개 공식 분류 기준 |
+| **클레임 사진 구글 드라이브** | `scripts/ingest/sync_gdrive_photos.py` (`GDRIVE_FOLDER_ID`) | NAS `X:\9. 클레임 사진\2026` 동기화 |
+| **DB 뷰 및 인덱스** | `scripts/core/db_views.py` | `fact_voc` 뷰 및 13개 성능 인덱스 단일 관리 |
+
+---
+
+## 🩺 자주 생기는 운영 상황별 대응 가이드
+
+1. **대시보드에 최신 데이터가 안 올라올 때**
+   - `python scripts/fast_unified_sync.py --sync-api --force` 실행 후 `logs/fast_sync_YYYYMMDD.log` 확인
+2. **엑셀 파일이 동기화에서 건너뛰어질 때 (`잠금 파일 존재`)**
+   - 누군가 NAS 원본 엑셀을 열어둔 상태(`~$파일명` 생성됨)이므로 닫힌 뒤 다시 동기화하면 자동 반영됨
+3. **태그 분류를 바꿨는데 대시보드에 바로 안 보일 때**
+   - 구글 시트 태그 마스터 수정 후 `fast_unified_sync.py --force` 실행 (`tag_master` 재적재 + `data.js` 재생성)
+4. **외부에서 `bebesup-voc.synology.me` 접속이 안 될 때**
+   - 반드시 `http://bebesup-voc.synology.me:8080` (HTTP + `:8080` 포트)으로 접속해야 함
+5. **코드를 수정했는데 운영 서버(NAS)에 반영 안 될 때**
+   - `git push origin main` & `git push nas main` 후 NAS `X:\_개발소스_백업\최신소스` 반영 여부 확인 및 Docker 컨테이너 재시작
 
 ---
 
