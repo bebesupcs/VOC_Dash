@@ -296,8 +296,8 @@ def calculate_business_fields(dt_kst):
 def operational_week_range(dt):
     if dt is None:
         return None, None
-    days_since_thursday = (dt.weekday() - 3) % 7
-    week_start = dt - timedelta(days=days_since_thursday)
+    days_since_wednesday = (dt.weekday() - 2) % 7
+    week_start = dt - timedelta(days=days_since_wednesday)
     week_end = week_start + timedelta(days=6)
     return week_start, week_end
 
@@ -566,7 +566,7 @@ def ensure_db_schema(conn):
             base.*,
             DATE(
                 __basis_date,
-                '-' || ((CAST(STRFTIME('%w', __basis_date) AS INTEGER) + 3) % 7) || ' days'
+                '-' || ((CAST(STRFTIME('%w', __basis_date) AS INTEGER) + 4) % 7) || ' days'
             ) AS __week_start_date
         FROM base
     ),
@@ -574,7 +574,7 @@ def ensure_db_schema(conn):
         SELECT
             period_week.*,
             DATE(__week_start_date, '+6 days') AS __week_end_date,
-            DATE(__week_start_date, '+4 days') AS __week_anchor_date
+            DATE(__week_start_date, '+2 days') AS __week_anchor_date
         FROM period_week
     )
     SELECT

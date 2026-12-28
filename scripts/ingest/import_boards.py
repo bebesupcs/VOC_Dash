@@ -201,15 +201,15 @@ def load_excel(path):
 
 def operational_week_range(value):
     """
-    운영주차: 목요일 시작 ~ 다음주 수요일 종료
+    운영주차: 수요일 시작 ~ 다음주 화요일 종료
     """
     dt = to_datetime_safe(value)
 
     if dt is None:
         return None, None
 
-    days_since_thursday = (dt.weekday() - 3) % 7
-    week_start = dt - timedelta(days=days_since_thursday)
+    days_since_wednesday = (dt.weekday() - 2) % 7
+    week_start = dt - timedelta(days=days_since_wednesday)
     week_end = week_start + timedelta(days=6)
 
     return week_start, week_end

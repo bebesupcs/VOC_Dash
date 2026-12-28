@@ -32,8 +32,8 @@ def drop_legacy_powerbi_views(conn):
 def create_fact_voc_view(conn):
     """베베숲 VOC 대시보드/리포트 공용 fact_voc 뷰를 생성/갱신합니다.
 
-    report_date를 기준으로 목요일~수요일 운영주차 규칙을 적용하며,
-    운영주의 평일 다수 월은 목~수 구조상 그 주의 월요일이 속한 월과 같습니다.
+    report_date를 기준으로 수요일~차주 화요일 운영주차 규칙을 적용하며,
+    운영주의 평일 다수 월은 수~화 구조상 그 주의 금요일(+2일)이 속한 월과 같습니다.
     """
     drop_legacy_powerbi_views(conn)
     conn.execute("DROP VIEW IF EXISTS fact_voc")
@@ -50,7 +50,7 @@ def create_fact_voc_view(conn):
             base.*,
             DATE(
                 __basis_date,
-                '-' || ((CAST(STRFTIME('%w', __basis_date) AS INTEGER) + 3) % 7) || ' days'
+                '-' || ((CAST(STRFTIME('%w', __basis_date) AS INTEGER) + 4) % 7) || ' days'
             ) AS __week_start_date
         FROM base
     ),
@@ -58,7 +58,7 @@ def create_fact_voc_view(conn):
         SELECT
             period_week.*,
             DATE(__week_start_date, '+6 days') AS __week_end_date,
-            DATE(__week_start_date, '+4 days') AS __week_anchor_date
+            DATE(__week_start_date, '+2 days') AS __week_anchor_date
         FROM period_week
     )
     SELECT

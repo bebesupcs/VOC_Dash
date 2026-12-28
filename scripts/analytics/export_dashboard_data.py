@@ -192,7 +192,7 @@ def extract_dashboard_data(db_path, out_dir):
         try:
             s_dt = datetime.strptime(s_date, "%Y-%m-%d")
             e_dt = datetime.strptime(e_date, "%Y-%m-%d")
-            label = f"{r['year']}년 {s_dt.month}/{s_dt.day}(목)~{e_dt.month}/{e_dt.day}(수)"
+            label = f"{r['year']}년 {s_dt.month}/{s_dt.day}(수)~{e_dt.month}/{e_dt.day}(화)"
         except Exception:
             label = f"{r['year']}년 {s_date}~{e_date}"
 
@@ -625,7 +625,7 @@ def extract_dashboard_data(db_path, out_dir):
             try:
                 m_dt = datetime.strptime(managed_at[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
                 hour = m_dt.hour
-                dow = (m_dt.weekday() - 3) % 7
+                dow = (m_dt.weekday() - 2) % 7
                 # 운영시간 분기 (1. 인바운드: 평일 10:00 ~ 17:00, 2. 아웃바운드: 10시 전 / 17시 이후 모두 정상 실적 인정)
                 if raw_dir == "OUTBOUND":
                     is_in_hours = True
@@ -992,13 +992,13 @@ def extract_dashboard_data(db_path, out_dir):
             m_str = "10월"
             q = "4분기"
 
-        # 4. 주간: 목 10:00 ~ 수 17:00 (수요일 17:00 마감 후 접수건은 익주 목요일 사이클로 이월)
+        # 4. 주간: 수 10:00 ~ 화 17:00 (화요일 17:00 마감 후 접수건은 익주 수요일 사이클로 이월)
         matching_w = None
         if dt_target:
             shifted_dt = dt_target + timedelta(hours=7)
-            days_since_thu = (shifted_dt.weekday() - 3) % 7
-            cycle_start_thu = (shifted_dt - timedelta(days=days_since_thu)).date()
-            cycle_start_str = str(cycle_start_thu)
+            days_since_wed = (shifted_dt.weekday() - 2) % 7
+            cycle_start_wed = (shifted_dt - timedelta(days=days_since_wed)).date()
+            cycle_start_str = str(cycle_start_wed)
             matching_w = next((w for w in weeks if w.get("week_start_date") == cycle_start_str), None)
 
         if not matching_w and r['week_start_date']:

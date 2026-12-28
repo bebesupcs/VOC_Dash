@@ -6790,7 +6790,7 @@ let channelSearchTerm = "";
 let channelFilterVal = "all";
 let channelDirVal = "all";
 
-const DOW_NAMES = ["목요일", "금요일", "토요일", "일요일", "월요일", "화요일", "수요일"];
+const DOW_NAMES = ["수요일", "목요일", "금요일", "토요일", "일요일", "월요일", "화요일"];
 
 window.renderChannel = renderChannel;
 function renderChannel() {
