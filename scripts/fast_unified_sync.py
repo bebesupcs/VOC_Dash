@@ -20,34 +20,22 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-# 콘솔 UTF-8 출력 보장
-if sys.stdout.encoding != 'utf-8':
-    try:
-        sys.stdout.reconfigure(encoding='utf-8')
-    except Exception:
-        pass
+from voc_paths import (
+    BASE_DIR,
+    SCRIPTS_DIR,
+    DASHBOARD_DIR,
+    LOGS_DIR,
+    X_BASE,
+    DB_PATH,
+    ensure_utf8_stdout,
+)
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-SCRIPTS_DIR = BASE_DIR / "scripts"
-DASHBOARD_DIR = BASE_DIR / "dashboard"
-LOGS_DIR = BASE_DIR / "logs"
+ensure_utf8_stdout()
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 
-CANDIDATE_BASES = [
-    Path("/data"),
-    Path("/volume1/data/11. VOC, CCM 자료 등/1. VOC 불만접수현황"),
-    Path("/volume1/DATA/11. VOC, CCM 자료 등/1. VOC 불만접수현황"),
-    Path(r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황")
-]
-X_BASE = next((p for p in CANDIDATE_BASES if p.exists()), CANDIDATE_BASES[-1])
-X_SCRIPTS = X_BASE / "scripts"
-DB_PATH = X_BASE / "db" / "channeltalk_voc.db"
-
-# 로컬 및 X 드라이브 스크립트 경로 로드 (로컬 최신 버전 우선)
-for s_dir in [str(X_SCRIPTS), str(SCRIPTS_DIR)]:
-    if s_dir in sys.path:
-        sys.path.remove(s_dir)
-    sys.path.insert(0, s_dir)
+# 로컬 스크립트 경로만 단일 소스로 사용
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
 
 def log(msg, log_file=None):

@@ -18,23 +18,11 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-# 콘솔 UTF-8 출력 보장
-if sys.stdout.encoding != 'utf-8':
-    try:
-        sys.stdout.reconfigure(encoding='utf-8')
-    except Exception:
-        pass
+from voc_paths import BASE_DIR, X_BASE, DB_PATH, ensure_utf8_stdout
+
+ensure_utf8_stdout()
 
 SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1l-eDWHv_RJsE1Y36ggyrd3lurbbqaEUSDiEnbCSfV1o/export?format=csv&gid=345810278"
-BASE_DIR = Path(__file__).resolve().parent.parent
-CANDIDATE_BASES = [
-    Path("/data"),
-    Path("/volume1/data/11. VOC, CCM 자료 등/1. VOC 불만접수현황"),
-    Path("/volume1/DATA/11. VOC, CCM 자료 등/1. VOC 불만접수현황"),
-    Path(r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황"),
-]
-X_BASE = next((p for p in CANDIDATE_BASES if p.exists()), CANDIDATE_BASES[-1])
-DB_PATH = X_BASE / "db" / "channeltalk_voc.db"
 LOCAL_CACHE_CSV = BASE_DIR / "dashboard" / "google_tag_master_cache.csv"
 
 

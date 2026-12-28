@@ -17,22 +17,13 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-# 콘솔 UTF-8 출력 보장
-if sys.stdout.encoding != 'utf-8':
-    try:
-        sys.stdout.reconfigure(encoding='utf-8')
-    except Exception:
-        pass
+from voc_paths import DASHBOARD_DIR, get_default_db_path, ensure_utf8_stdout
 
-CANDIDATE_DBS = [
-    "/data/db/channeltalk_voc.db",
-    "/volume1/data/11. VOC, CCM 자료 등/1. VOC 불만접수현황/db/channeltalk_voc.db",
-    "/volume1/DATA/11. VOC, CCM 자료 등/1. VOC 불만접수현황/db/channeltalk_voc.db",
-    r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\db\channeltalk_voc.db"
-]
-DEFAULT_DB_PATH = next((p for p in CANDIDATE_DBS if os.path.exists(p)), CANDIDATE_DBS[-1])
+ensure_utf8_stdout()
+
+DEFAULT_DB_PATH = str(get_default_db_path())
 FALLBACK_DB_PATH = r"C:\Users\hshwa\OneDrive\문서\VOC점검\channeltalk_voc_claim_test.db"
-DEFAULT_OUT_DIR = Path(__file__).resolve().parent.parent / "dashboard"
+DEFAULT_OUT_DIR = DASHBOARD_DIR
 
 RISK_HIGH = ["벌레", "이물질", "원단(공정)이물", "변색", "피부이상", "발진", "강성클레임", "성분불만", "파손"]
 RISK_MED = ["보푸라기", "화학-약품냄새", "이취", "캡떨어짐", "용액"]

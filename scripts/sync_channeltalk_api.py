@@ -27,20 +27,15 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
 
-# 콘솔 UTF-8 출력 보장
-if sys.stdout.encoding != 'utf-8':
-    try:
-        sys.stdout.reconfigure(encoding='utf-8')
-    except Exception:
-        pass
+from voc_paths import BASE_DIR, CONFIG_DIR, DASHBOARD_DIR, get_default_db_path, ensure_utf8_stdout
+
+ensure_utf8_stdout()
 
 # ==============================================================================
 # 기본 상수 및 설정
 # ==============================================================================
-BASE_DIR = Path(__file__).resolve().parent.parent
-CONFIG_PATH = BASE_DIR / "config" / "channeltalk_config.json"
-DASHBOARD_DIR = BASE_DIR / "dashboard"
-DEFAULT_DB_PATH = r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\db\channeltalk_voc.db"
+CONFIG_PATH = CONFIG_DIR / "channeltalk_config.json"
+DEFAULT_DB_PATH = str(get_default_db_path())
 FALLBACK_DB_PATH = BASE_DIR / "channeltalk_voc.db"
 
 API_BASE_URL = "https://api.channel.io/open/v5"
