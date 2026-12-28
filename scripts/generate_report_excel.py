@@ -79,7 +79,6 @@ CLAIM_PHOTOS_ROOTS = [
     "/volume1/DATA/11. VOC, CCM 자료 등/9. 클레임 사진",
     Path(__file__).resolve().parent.parent / "claim_photos",
     r"D:\VOC_SHARE\9. 클레임 사진",
-    r"D:\202611백업\DATA\9. 클레임 사진",
 ]
 CLAIM_PHOTOS_BASE = rf"X:\9. 클레임 사진\{datetime.now().year}"
 THUMB_CACHE_DIR = Path(tempfile.gettempdir()) / "voc_photo_thumbs"
