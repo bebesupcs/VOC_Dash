@@ -1587,156 +1587,14 @@ def upsert(conn, table, data, pk_col):
 
 
 
-def create_standard_meet_view(conn):
-    """Power BI 호환용 vw_standard_meet 뷰를 생성/갱신한다.
-
-    이전 버전의 vw_standard_meet는 missed_reason_rule.version 같은
-    현재 DB에 없는 컬럼을 참조해 Power BI 새로 고침 오류를 만들 수 있다.
-    standard_meet 테이블 자체에 missed_category/is_missed/is_response_target이
-    이미 계산되어 있으므로, 뷰는 standard_meet를 그대로 노출한다.
-    """
-    conn.execute("DROP VIEW IF EXISTS vw_standard_meet")
-    conn.execute("""
-    CREATE VIEW vw_standard_meet AS
-    SELECT
-        s.*
-    FROM standard_meet s
-    """)
-
 def create_fact_voc_view(conn):
-    """Power BI 연결용 fact_voc 뷰를 생성/갱신한다.
-
-    report_date를 기준으로 기존 목요일~수요일 운영주차 규칙을 동일하게 적용한다.
-    운영주의 평일 다수 월은 목~수 구조상 그 주의 월요일이 속한 월과 같다.
-    """
-    conn.execute("DROP VIEW IF EXISTS fact_voc")
-    conn.execute("""
-    CREATE VIEW fact_voc AS
-    WITH base AS (
-        SELECT
-            uc.*,
-            COALESCE(uc.report_date, DATE(uc.managedAt)) AS __basis_date
-        FROM userchat uc
-    ),
-    period_week AS (
-        SELECT
-            base.*,
-            DATE(
-                __basis_date,
-                '-' || ((CAST(STRFTIME('%w', __basis_date) AS INTEGER) + 3) % 7) || ' days'
-            ) AS __week_start_date
-        FROM base
-    ),
-    periods AS (
-        SELECT
-            period_week.*,
-            DATE(__week_start_date, '+6 days') AS __week_end_date,
-            DATE(__week_start_date, '+4 days') AS __week_anchor_date
-        FROM period_week
-    )
-    SELECT
-        p.id,
-
-        -- report_date 우선, 없으면 기존 managedAt 날짜로 호환
-        p.__basis_date AS date,
-        p.__basis_date AS report_date,
-        p.business_date,
-        p.is_after_hours,
-        p.is_weekend,
-        p.operation_status,
-
-        -- 기존 원본 컬럼 유지
-        p.managedAt,
-        p.name,
-        p.description,
-        p.tags,
-        p.direction,
-        p.assigneeId,
-        p.mediumName,
-        p.mediumType,
-        p.mediumSenderName,
-        p.alfTriggered,
-        p.ai_status,
-        p.closedAt,
-
-        -- 기존 Power BI에서 사용하던 snake_case/별칭 컬럼 유지
-        p.managedAt AS managed_at,
-        p.name AS customer_name,
-        p.tags AS full_tag,
-        p.assigneeId AS assignee_id,
-        mgr.name AS manager_name,
-        p.mediumName AS medium_name,
-        p.mediumType AS medium_type,
-        p.mediumSenderName AS medium_sender_name,
-        p.alfTriggered AS alf_triggered,
-        p.closedAt AS closed_at,
-
-        -- 신규 분류 컬럼
-        CASE
-            WHEN TRIM(COALESCE(p.journey, '')) IN ('배송/수령', '사후관리/클레임', '제품사용')
-                THEN '클레임'
-            ELSE '단순'
-        END AS voc_type,
-
-        CASE
-            WHEN LOWER(TRIM(COALESCE(p.mediumName, ''))) IN ('phonenumber', 'phone_number', 'phone')
-              OR LOWER(TRIM(COALESCE(p.mediumType, ''))) IN ('phone', 'phonenumber', 'phone_number')
-                THEN '콜'
-            WHEN LOWER(TRIM(COALESCE(p.mediumName, ''))) IN ('', 'native', 'appnavertalk', 'appkakao')
-                THEN '채팅'
-            ELSE '게시판'
-        END AS channel_type,
-
-        -- 태그/여정
-        p.journey,
-        p.tag_a,
-        p.tag_b,
-        p.tag_c,
-
-        -- 지표
-        p.profile_csat,
-        p.is_ai_inflow,
-        p.is_ai_completed,
-        p.is_ai_transferred,
-        p.is_non_phone_inbound,
-        p.is_ai_handled,
-        p.is_agent_handled,
-        p.handle_type,
-
-        -- report_date에 기존 목~수/평일다수월 규칙 적용
-        CAST(STRFTIME('%Y', p.__week_anchor_date) AS INTEGER) AS year,
-        STRFTIME('%Y-%m', p.__week_anchor_date) AS month,
-        CAST(STRFTIME('%V', p.__week_start_date) AS INTEGER) AS week_num,
-        'W' || STRFTIME('%V', p.__week_start_date) AS week,
-        PRINTF(
-            '%d월 %d주',
-            CAST(STRFTIME('%m', p.__week_anchor_date) AS INTEGER),
-            CAST((CAST(STRFTIME('%d', p.__week_anchor_date) AS INTEGER) - 1) / 7 AS INTEGER) + 1
-        ) AS week_of_month,
-        p.__week_start_date AS week_start_date,
-        p.__week_end_date AS week_end_date,
-        'Q' || (
-            CAST((CAST(STRFTIME('%m', p.__week_anchor_date) AS INTEGER) - 1) / 3 AS INTEGER) + 1
-        ) AS quarter,
-        p.__schema_year,
-
-        -- description 파싱 결과
-        ud.product_name,
-        ud.manufacture_date,
-        ud.mall_name,
-        ud.order_no,
-        ud.shipment_type,
-        ud.invoice_no,
-        ud.customer_issue,
-        ud.cs_action,
-        ud.special_note,
-        ud.quality_send_yn
-    FROM periods p
-    LEFT JOIN userchat_description ud
-        ON p.id = ud.id
-    LEFT JOIN manager mgr
-        ON CAST(p.assigneeId AS TEXT) = CAST(mgr.id AS TEXT)
-    """)
+    """공통 DB 뷰 모듈(core/db_views.py)에 위임하여 fact_voc 뷰와 인덱스를 갱신합니다."""
+    core_dir = str(Path(__file__).resolve().parent.parent / "core")
+    if core_dir not in sys.path:
+        sys.path.insert(0, core_dir)
+    from db_views import create_fact_voc_view as _create_view, ensure_db_indexes
+    _create_view(conn)
+    ensure_db_indexes(conn)
 def log_import(conn, path, sheet, table, inserted, updated, skipped, status="OK", message=""):
     conn.execute("""
     INSERT INTO import_log (
@@ -2285,7 +2143,6 @@ def main():
     create_tables(conn)
     migrate_tables(conn)
     refresh_standard_meet_reason_flags(conn)
-    create_standard_meet_view(conn)
     create_fact_voc_view(conn)
 
     # tag_master는 매번 전체 덮어쓰기

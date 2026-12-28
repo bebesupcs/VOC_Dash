@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-run_unified_sync.py
-하위 호환용 래퍼 스크립트 (기존 작업 스케줄러 / 배치 파일 호환 유지)
-
-실제 동기화 로직은 fast_unified_sync.py로 단일화되었습니다.
+run_unified_sync.py (하위 호환 진입점)
+기존 작업 스케줄러/배치 파일 호환 -> scripts/ingest/fast_unified_sync.py 실행
 """
 
 import argparse
@@ -11,17 +9,18 @@ import sys
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+CORE_DIR = SCRIPTS_DIR / "core"
+if str(CORE_DIR) not in sys.path:
+    sys.path.insert(0, str(CORE_DIR))
 
-from fast_unified_sync import run_fast_patch
-from voc_paths import ensure_utf8_stdout
+from voc_paths import ensure_utf8_stdout  # noqa: E402
+from fast_unified_sync import run_fast_patch  # noqa: E402
 
 ensure_utf8_stdout()
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Unified VOC Sync (delegates to fast_unified_sync)")
+    parser = argparse.ArgumentParser(description="Unified VOC Sync (delegates to ingest/fast_unified_sync)")
     parser.add_argument("--force", action="store_true", help="Force re-export dashboard data")
     parser.add_argument("--days", type=int, default=7, help="ChannelTalk API sync days back")
     parser.add_argument("--no-api", action="store_true", help="Skip ChannelTalk API sync")

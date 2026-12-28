@@ -36,11 +36,11 @@ def _get_tag_log_path() -> Path:
         Path("/data/db"),
         Path(r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\db"),
         Path(r"D:\VOC_SHARE\11. VOC, CCM 자료 등\1. VOC 불만접수현황\db"),
-        Path(__file__).resolve().parent.parent / "data",
+        Path(__file__).resolve().parent.parent.parent / "data",
     ]:
         if d.exists():
             return d / "survey_sent_tag_log.json"
-    p = Path(__file__).resolve().parent.parent / "data"
+    p = Path(__file__).resolve().parent.parent.parent / "data"
     p.mkdir(parents=True, exist_ok=True)
     return p / "survey_sent_tag_log.json"
 

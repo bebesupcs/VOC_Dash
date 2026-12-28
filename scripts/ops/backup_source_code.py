@@ -104,15 +104,19 @@ def backup_source_to_nas(log_func=print):
                             pass
                 else:
                     shutil.copytree(src_f, dst_f, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.gz"))
-                    # scripts 폴더는 로컬에서 정리/삭제된 오래된 .py 파일을 NAS 미러에서도 함께 제거
+                    # scripts 폴더는 로컬에서 정리/삭제된 오래된 파일을 NAS 미러에서도 재귀적으로 함께 제거
                     if item_name == "scripts":
-                        local_names = {p.name for p in src_f.iterdir() if p.is_file()}
-                        for dst_item in list(dst_f.iterdir()):
-                            if dst_item.is_file() and dst_item.suffix == ".py" and dst_item.name not in local_names:
-                                try:
-                                    dst_item.unlink()
-                                except Exception:
-                                    pass
+                        local_rels = {
+                            p.relative_to(src_f) for p in src_f.rglob("*")
+                            if p.is_file() and "__pycache__" not in p.parts
+                        }
+                        for dst_item in list(dst_f.rglob("*")):
+                            if dst_item.is_file() and "__pycache__" not in dst_item.parts:
+                                if dst_item.relative_to(dst_f) not in local_rels:
+                                    try:
+                                        dst_item.unlink()
+                                    except Exception:
+                                        pass
 
         for f_name in include_files:
             src_file = LOCAL_SRC / f_name

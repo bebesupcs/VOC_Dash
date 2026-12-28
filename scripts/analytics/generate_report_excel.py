@@ -46,7 +46,13 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.utils.units import pixels_to_EMU
 
 
-DATA_JSON_PATH = Path(__file__).resolve().parent.parent / "dashboard" / "data.json"
+import sys
+_CORE_DIR = Path(__file__).resolve().parent.parent / "core"
+if str(_CORE_DIR) not in sys.path:
+    sys.path.insert(0, str(_CORE_DIR))
+from voc_paths import BASE_DIR as _PROJECT_ROOT, DASHBOARD_DIR as _DASHBOARD_DIR
+
+DATA_JSON_PATH = _DASHBOARD_DIR / "data.json"
 
 _VOC_DATA_CACHE = None
 _VOC_DATA_MTIME = 0
@@ -77,7 +83,7 @@ CLAIM_PHOTOS_ROOTS = [
     "/data/11. VOC, CCM 자료 등/9. 클레임 사진",
     "/volume1/data/11. VOC, CCM 자료 등/9. 클레임 사진",
     "/volume1/DATA/11. VOC, CCM 자료 등/9. 클레임 사진",
-    Path(__file__).resolve().parent.parent / "claim_photos",
+    _PROJECT_ROOT / "claim_photos",
     r"D:\VOC_SHARE\9. 클레임 사진",
 ]
 CLAIM_PHOTOS_BASE = rf"X:\9. 클레임 사진\{datetime.now().year}"
@@ -631,7 +637,7 @@ def load_clean_quality_raw(cur_week, voc_data):
     - 웹 대시보드(render.js, engine.js)와 100% 동일한 데이터 및 건수 보장
     - compensation_overrides.json 수기 제외/추가 완벽 반영
     """
-    override_file = os.path.join(os.path.dirname(__file__), "..", "dashboard", "compensation_overrides.json")
+    override_file = str(_DASHBOARD_DIR / "compensation_overrides.json")
     excluded_ids = set()
     included_ids = set()
     excluded_reasons_map = {}
@@ -928,7 +934,7 @@ def build_report_excel(target_period_key=None, memos=None, insights=None, includ
 
     # 서버에 저장된 카테고리 인사이트 파일 자동 로드 (인자가 비어있을 경우 폴백)
     if not insights:
-        ins_file = os.path.join(os.path.dirname(__file__), "..", "dashboard", "voc_cat_insights.json")
+        ins_file = str(_DASHBOARD_DIR / "voc_cat_insights.json")
         if os.path.exists(ins_file):
             try:
                 with open(ins_file, "r", encoding="utf-8") as f:

@@ -10,12 +10,21 @@ Docker(/data), Synology NAS(/volume1/...), Windows(X:\...) 환경에서
 import sys
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-SCRIPTS_DIR = BASE_DIR / "scripts"
+# scripts/core/voc_paths.py -> parent(core) -> parent(scripts) -> parent(project root)
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = SCRIPTS_DIR.parent
 DASHBOARD_DIR = BASE_DIR / "dashboard"
 LOGS_DIR = BASE_DIR / "logs"
 CONFIG_DIR = BASE_DIR / "config"
 TEMPLATES_DIR = BASE_DIR / "templates"
+
+CATEGORY_DIRS = [
+    SCRIPTS_DIR,
+    SCRIPTS_DIR / "core",
+    SCRIPTS_DIR / "ingest",
+    SCRIPTS_DIR / "analytics",
+    SCRIPTS_DIR / "ops",
+]
 
 CANDIDATE_BASES = [
     Path("/data"),
@@ -23,6 +32,14 @@ CANDIDATE_BASES = [
     Path("/volume1/DATA/11. VOC, CCM 자료 등/1. VOC 불만접수현황"),
     Path(r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황"),
 ]
+
+
+def ensure_script_paths():
+    """scripts/ 및 모든 카테고리 하위 폴더를 sys.path에 등록합니다."""
+    for d in CATEGORY_DIRS:
+        s = str(d)
+        if s not in sys.path:
+            sys.path.insert(0, s)
 
 
 def ensure_utf8_stdout():
@@ -48,5 +65,6 @@ def get_default_db_path() -> Path:
     return get_x_base() / "db" / "channeltalk_voc.db"
 
 
+ensure_script_paths()
 X_BASE = get_x_base()
 DB_PATH = get_default_db_path()

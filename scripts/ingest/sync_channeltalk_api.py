@@ -27,6 +27,10 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
 
+_CORE_DIR = Path(__file__).resolve().parent.parent / "core"
+if str(_CORE_DIR) not in sys.path:
+    sys.path.insert(0, str(_CORE_DIR))
+
 from voc_paths import BASE_DIR, CONFIG_DIR, DASHBOARD_DIR, get_default_db_path, ensure_utf8_stdout
 
 ensure_utf8_stdout()

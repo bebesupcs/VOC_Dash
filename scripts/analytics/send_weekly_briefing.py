@@ -33,9 +33,12 @@ from email.mime.application import MIMEApplication
 from email.header import Header
 from datetime import datetime
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_JSON_PATH = PROJECT_ROOT / "dashboard" / "data.json"
-SMTP_CONFIG_PATH = PROJECT_ROOT / "config" / "smtp_config.json"
+_CORE_DIR = Path(__file__).resolve().parent.parent / "core"
+if str(_CORE_DIR) not in sys.path:
+    sys.path.insert(0, str(_CORE_DIR))
+from voc_paths import BASE_DIR as PROJECT_ROOT, DASHBOARD_DIR, CONFIG_DIR
+DATA_JSON_PATH = DASHBOARD_DIR / "data.json"
+SMTP_CONFIG_PATH = CONFIG_DIR / "smtp_config.json"
 
 
 def find_browser_executable():

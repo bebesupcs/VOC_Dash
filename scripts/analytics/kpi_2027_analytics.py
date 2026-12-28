@@ -853,7 +853,7 @@ def _fetch_alf_monitoring_board(date_week_map=None):
 
     # 2) 폴백: 로컬 캐시 JSON (B8:M280 기준, rows[0]가 헤더)
     if not rows:
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         for cand in [
             os.path.join(base_dir, "data", "alf_monitoring_board_cache.json"),
             "/app/data/alf_monitoring_board_cache.json",

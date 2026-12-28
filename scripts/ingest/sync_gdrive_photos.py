@@ -19,7 +19,7 @@ if hasattr(sys.stdout, "reconfigure"):
 GDRIVE_FOLDER_ID = "1KwBoSMdPf7OEeesMG92bN_WrazLf1UUM"
 GDRIVE_URL = f"https://drive.google.com/drive/folders/{GDRIVE_FOLDER_ID}"
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 
 def get_photos_root_dir():

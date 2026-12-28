@@ -21,7 +21,7 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 TEMPLATE_FILE = PROJECT_ROOT / "templates" / "게시판_통합운영_template.xlsx"
 
 SHEET_ID = "175Sv85WFWRww9CHpG7HapYHsCq_3yKRx594lCiXAiXI"
