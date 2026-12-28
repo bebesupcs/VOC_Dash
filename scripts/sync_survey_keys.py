@@ -212,8 +212,10 @@ def lookup_survey_key(uid_key: str, db_path: str = None) -> dict:
         return {"ok": False, "error": "empty uid"}
 
     # 1) 채널톡 Open API 실시간 조회 (closed 최대 4페이지=200건, opened/snoozed 각 50건)
+    # 주의: API 기본 정렬이 createdAt DESC이므로, 동일 고객의 매칭 상담을 모두 모아 closedAt(종료시각) 최신순으로 선택!
     try:
         hdr = _get_api_headers()
+        candidates = []
         for state, max_pages in (("closed", 4), ("opened", 1), ("snoozed", 1)):
             next_cursor = None
             for _ in range(max_pages):
@@ -238,18 +240,30 @@ def lookup_survey_key(uid_key: str, db_path: str = None) -> dict:
                             or uc.get("mediumType")
                             or ""
                         )
-                        return {
-                            "ok": True,
-                            "uid": key,
-                            "chat_id": cid,
-                            "channel": _label_channel(med, tags),
-                            "manager": mgr_map.get(aid, aid),
-                            "tags": ", ".join(tags),
-                            "url": f"https://channel.works/bebesup/user-chats/{cid}" if cid else "",
-                        }
+                        sort_ts = int(uc.get("closedAt") or uc.get("updatedAt") or uc.get("createdAt") or 0)
+                        candidates.append(
+                            (
+                                1 if state == "closed" else 0,
+                                sort_ts,
+                                {
+                                    "ok": True,
+                                    "uid": key,
+                                    "chat_id": cid,
+                                    "channel": _label_channel(med, tags),
+                                    "manager": mgr_map.get(aid, aid),
+                                    "tags": ", ".join(tags),
+                                    "url": f"https://channel.works/bebesup/user-chats/{cid}" if cid else "",
+                                },
+                            )
+                        )
                 next_cursor = data.get("next")
                 if not next_cursor:
                     break
+            if candidates and state == "closed":
+                break
+        if candidates:
+            candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            return candidates[0][2]
     except Exception:
         pass
 
