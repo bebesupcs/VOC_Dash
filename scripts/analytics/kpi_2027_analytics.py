@@ -106,6 +106,8 @@ def _empty_ai():
         "ai_inflow": 0,
         "ai_completed": 0,
         "ai_transferred": 0,
+        "info_in": 0,
+        "info_cmp": 0,
         "chat_in": 0,
         "chat_cmp": 0,
         "naver_in": 0,
@@ -529,19 +531,21 @@ def _compute_csat_and_ai_from_db(conn):
                substr(managedAt, 1, 4) as yr,
                week,
                LOWER(COALESCE(mediumName, '')) as med,
+               COALESCE(tags, '') as tags,
                SUM(CASE WHEN is_ai_inflow = 1 THEN 1 ELSE 0 END) as ai_in,
                SUM(CASE WHEN is_ai_completed = 1 THEN 1 ELSE 0 END) as ai_cmp,
                SUM(CASE WHEN is_ai_transferred = 1 THEN 1 ELSE 0 END) as ai_tr
         FROM userchat
         WHERE managedAt >= '2025-01-01'
           AND COALESCE(__source_file, '') != 'API:Channel.io v5'
-        GROUP BY ym, yr, week, med
+        GROUP BY ym, yr, week, med, tags
         """
     )
-    for ym, yr, wk, med, ai_in, ai_cmp, ai_tr in cur.fetchall():
+    for ym, yr, wk, med, tags_s, ai_in, ai_cmp, ai_tr in cur.fetchall():
         ai_in = int(ai_in or 0)
         ai_cmp = int(ai_cmp or 0)
         ai_tr = int(ai_tr or 0)
+        is_info_tag = any(p.strip() in INFO_AI_TAGS for p in str(tags_s).split(",") if p.strip())
         wkey = _norm_week_key(yr, wk)
         targets = []
         if ym:
@@ -552,6 +556,9 @@ def _compute_csat_and_ai_from_db(conn):
             d["ai_inflow"] += ai_in
             d["ai_completed"] += ai_cmp
             d["ai_transferred"] += ai_tr
+            if is_info_tag:
+                d["info_in"] += ai_in
+                d["info_cmp"] += ai_cmp
             if med == "appnavertalk":
                 d["naver_in"] += ai_in
                 d["naver_cmp"] += ai_cmp
@@ -820,12 +827,29 @@ def _parse_kr_date_str(s):
 
 
 ALF_BOARD_CSV_URL = "https://docs.google.com/spreadsheets/d/1mxEyU4WRbGnOxu7cKnJyUowd3bpOFeXcNSfN2GyjsIA/export?format=csv&gid=1161341563"
+
+# 지식·안내형 10대 핵심 문의 (전산 처리 필수인 취소/반품/배송변경/클레임 제외, 문서 보강으로 AI가 직접 완결 가능한 영역)
+INFO_AI_TAGS = {
+    "단순/제품문의/사용방법",
+    "단순/제품문의/추천-비교",
+    "단순/자사몰/가입-탈퇴",
+    "단순/구매문의/입고일정",
+    "단순/제품문의/제품정보",
+    "단순/구매문의/마음박스",
+    "단순/구매문의/이벤트-행사",
+    "단순/구매문의/마일리지-쿠폰",
+    "단순/구매문의/구매처",
+    "단순/제품문의/제조일자",
+}
+
+# 3단계 실무자 뷰: 문서 보강으로 해결률을 즉시 끌어올릴 수 있는 안내형 핵심 6대 타겟
 CORE_AI_TAGS = [
-    ("단순/구매문의/교환-반품", "교환·반품"),
-    ("단순/구매문의/주문취소", "주문취소"),
-    ("단순/배송문의/배송", "배송 문의"),
     ("단순/구매문의/이벤트-행사", "이벤트·행사"),
     ("단순/제품문의/제품정보", "제품 정보"),
+    ("단순/구매문의/입고일정", "입고 일정"),
+    ("단순/구매문의/구매처", "구매처 안내"),
+    ("단순/제품문의/제조일자", "제조일자·유통기한"),
+    ("단순/구매문의/마일리지-쿠폰", "마일리지·쿠폰"),
 ]
 
 
@@ -874,13 +898,23 @@ def _fetch_alf_monitoring_board(date_week_map=None):
     pending_items = []
 
     def _empty_dev():
-        return {"total": 0, "done": 0, "pending": 0, "days_sum": 0.0, "days_cnt": 0, "cats": {}}
+        return {
+            "total": 0,
+            "done": 0,
+            "pending": 0,
+            "days_sum": 0.0,
+            "days_cnt": 0,
+            "recur_checked": 0,
+            "recur_ok": 0,
+            "recur_fail": 0,
+            "cats": {},
+        }
 
     for r in rows:
         if not r or len(r) < 8:
             continue
-        padded = list(r) + [""] * 12
-        no, reg_s, mgr, link, issue, cat, detail, status, st_s, end_s, note, dur_s = padded[:12]
+        padded = list(r) + [""] * 14
+        no, reg_s, mgr, link, issue, cat, detail, status, st_s, end_s, note, dur_s, recur_s = padded[:13]
         reg_dt = _parse_kr_date_str(reg_s)
         end_dt = _parse_kr_date_str(end_s)
         st_dt = _parse_kr_date_str(st_s)
@@ -892,6 +926,13 @@ def _fetch_alf_monitoring_board(date_week_map=None):
         st_clean = str(status or "").strip()
         cat_clean = str(cat or "").strip() or "기타"
         is_done = (st_clean == "완료")
+        recur_clean = str(recur_s or "").strip()
+        recur_state = None  # "ok" (미재발/해결) | "fail" (재발) | None (미체크)
+        if is_done and recur_clean:
+            if "미재발" in recur_clean or "해결" in recur_clean or "정상" in recur_clean or "없음" in recur_clean or recur_clean.upper() in ("O", "OK", "PASS"):
+                recur_state = "ok"
+            elif "재발" in recur_clean or recur_clean.upper() in ("X", "FAIL"):
+                recur_state = "fail"
 
         diff_d = None
         if is_done and st_dt and end_dt:
@@ -913,6 +954,12 @@ def _fetch_alf_monitoring_board(date_week_map=None):
                 if diff_d is not None:
                     b["days_sum"] += diff_d
                     b["days_cnt"] += 1
+                if recur_state == "ok":
+                    b["recur_checked"] += 1
+                    b["recur_ok"] += 1
+                elif recur_state == "fail":
+                    b["recur_checked"] += 1
+                    b["recur_fail"] += 1
             else:
                 b["pending"] += 1
 
@@ -1060,6 +1107,8 @@ def compute_kpi_2027_analytics(conn, recontact_analytics=None):
             "valid_answer_stretch_b": 99.0,
             "recontact_rate": 1.5,
             "recontact_stretch": 1.0,
+            "ai_info_rate": 65.0,
+            "ai_recur_prevent_rate": 90.0,
             "ai_quality_rate": 80.0,
             "ai_self_rate": 45.0,
             "ai_naver_rate": 42.0,

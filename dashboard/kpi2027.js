@@ -162,6 +162,7 @@
   function aggregateAi(bucketMap, keys) {
     const acc = {
       ai_inflow: 0, ai_completed: 0, ai_transferred: 0,
+      info_in: 0, info_cmp: 0,
       chat_in: 0, chat_cmp: 0, naver_in: 0, naver_cmp: 0,
       cx_eval: 0, cx_pass4: 0, cx_low3: 0, cx_sum: 0,
     };
@@ -173,6 +174,7 @@
       }
     }
     acc.self_rate = acc.ai_inflow ? +((acc.ai_completed / acc.ai_inflow) * 100).toFixed(1) : null;
+    acc.info_rate = acc.info_in ? +((acc.info_cmp / acc.info_in) * 100).toFixed(1) : null;
     acc.chat_rate = acc.chat_in ? +((acc.chat_cmp / acc.chat_in) * 100).toFixed(1) : null;
     acc.naver_rate = acc.naver_in ? +((acc.naver_cmp / acc.naver_in) * 100).toFixed(1) : null;
     acc.cx_pass_rate = acc.cx_eval ? +((acc.cx_pass4 / acc.cx_eval) * 100).toFixed(1) : null;
@@ -281,20 +283,19 @@
     const csatOk = csat.sat_rate !== null ? csat.sat_rate >= (targets.csat_rate || 85) : null;
     const validOk = valid.activeRate !== null ? valid.activeRate >= (targets.valid_answer_rate || 95) : null;
     const rcOk = rc.real_rate !== null ? rc.real_rate <= (targets.recontact_rate || 1.5) : null;
-    const aiSelfOk = ai.self_rate !== null ? ai.self_rate >= (targets.ai_self_rate || 45) : null;
-    const aiQualOk = ai.cx_pass_rate !== null ? ai.cx_pass_rate >= (targets.ai_quality_rate || 80) : null;
-    const aiOk =
-      aiSelfOk === null && aiQualOk === null
-        ? null
-        : aiQualOk === null
-        ? aiSelfOk
-        : aiSelfOk && aiQualOk;
+    const aiInfoTarget = targets.ai_info_rate || 65;
+    const aiOk = ai.info_rate !== null
+      ? ai.info_rate >= aiInfoTarget
+      : (ai.self_rate !== null ? ai.self_rate >= (targets.ai_self_rate || 45) : null);
 
     // ALF 모니터링 보드 기간 집계 (좌측 기간 필터 100% 연동: 주간/월간/분기/연간)
     const devMap = isWeek
       ? ((data.ai && data.ai.dev_by_week) || {})
       : ((data.ai && data.ai.dev_by_month) || {});
-    const devAgg = { total: 0, done: 0, pending: 0, days_sum: 0, days_cnt: 0, cats: {} };
+    const devAgg = {
+      total: 0, done: 0, pending: 0, days_sum: 0, days_cnt: 0,
+      recur_checked: 0, recur_ok: 0, recur_fail: 0, cats: {},
+    };
     for (const dk of ctx.keys) {
       const b = devMap[dk];
       if (!b) continue;
@@ -303,12 +304,16 @@
       devAgg.pending += b.pending || 0;
       devAgg.days_sum += b.days_sum || 0;
       devAgg.days_cnt += b.days_cnt || 0;
+      devAgg.recur_checked += b.recur_checked || 0;
+      devAgg.recur_ok += b.recur_ok || 0;
+      devAgg.recur_fail += b.recur_fail || 0;
       for (const [ck, cv] of Object.entries(b.cats || {})) {
         devAgg.cats[ck] = (devAgg.cats[ck] || 0) + cv;
       }
     }
     const devDoneRate = devAgg.total ? +((devAgg.done / devAgg.total) * 100).toFixed(1) : null;
     const devAvgDays = devAgg.days_cnt ? +(devAgg.days_sum / devAgg.days_cnt).toFixed(1) : null;
+    const devRecurPreventRate = devAgg.recur_checked ? +((devAgg.recur_ok / devAgg.recur_checked) * 100).toFixed(1) : null;
     const devPendingList = ((data.ai && data.ai.pending_items) || []).filter((it) => !ctx.year || (it.ym || "").startsWith(ctx.year));
     const coreTags = (data.ai && data.ai.core_tags_monthly) || [];
     // 3단계: 주간 표본(1~5건) 노이즈 방지를 위해 항상 마감 월간(표본 충분한 최근 4개월) 기준 표시
@@ -407,33 +412,23 @@
             </div>
           </div>
 
-          <!-- KPI 4: AI 상담 고도화 및 답변 품질 -->
+          <!-- KPI 4: AI 상담 고도화 및 실효 관리 -->
           <div class="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between gap-2">
                 <span class="text-xs font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-md">KPI 4 · 가중치 20%</span>
                 ${statusBadge(aiOk)}
               </div>
-              <div class="text-sm font-bold text-zinc-900 mt-2">🤖 AI 상담 고도화 & 답변 품질</div>
+              <div class="text-sm font-bold text-zinc-900 mt-2">🤖 AI 상담 고도화 & 실효 관리</div>
               <div class="mt-2 flex items-baseline gap-2">
-                <span class="text-2xl font-extrabold text-violet-700 tnum">${ai.cx_pass_rate !== null ? ai.cx_pass_rate + "%" : (ai.self_rate !== null ? ai.self_rate + "%" : "-")}</span>
-                ${
-                  ai.cx_pass_rate !== null
-                    ? `<span class="relative group inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-500 cursor-help">
-                         <span>채널톡 공식 품질 4점+</span>
-                         <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-violet-100 text-violet-700 text-[10px] font-bold">?</span>
-                         <span class="hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-64 p-2.5 rounded-xl bg-zinc-900 text-white text-[11px] leading-relaxed font-normal shadow-lg z-50 pointer-events-none">
-                           <b>채널톡 공식 AI 평가 점수(alfCxScore)</b><br/>채널톡이 AI 대화를 1~5점으로 자동 채점한 공식 지표 중 4점 이상 비율입니다. (자체 임의 채점 아님 · 채널톡 원본 엑셀 기준)
-                         </span>
-                       </span>`
-                    : `<span class="text-[11px] font-semibold text-zinc-500">자체해결</span>`
-                }
+                <span class="text-2xl font-extrabold text-violet-700 tnum">${ai.info_rate !== null ? ai.info_rate + "%" : (ai.self_rate !== null ? ai.self_rate + "%" : "-")}</span>
+                <span class="text-[11px] font-semibold text-zinc-500">안내형 핵심 문의 해결률</span>
               </div>
-              <div class="text-[11px] text-zinc-500 mt-1">목표: <b>품질 80%+</b> · <b>해결 45%+</b> · <b>수정 95%+</b></div>
+              <div class="text-[11px] text-zinc-500 mt-1">목표: <b>안내형 65%+</b> · <b>수정 95%+</b> · <b>재발방지 90%+</b></div>
             </div>
             <div class="mt-3 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
-              <span>해결 <b>${ai.self_rate !== null ? ai.self_rate + "%" : "-"}</b></span>
-              <span>문서개선 <b>${fmtNum(devAgg.done)}/${fmtNum(devAgg.total)}건</b> (${devDoneRate !== null ? devDoneRate + "%" : "-"})</span>
+              <span>AI 방어 <b>${fmtNum(ai.ai_completed)}건</b> (전체 ${ai.self_rate !== null ? ai.self_rate + "%" : "-"})</span>
+              <span>수정 <b>${fmtNum(devAgg.done)}/${fmtNum(devAgg.total)}건</b></span>
             </div>
           </div>
         </div>
@@ -714,36 +709,42 @@
         <div class="space-y-5">
           <!-- 1단계 · 경영진 뷰 + 2단계 · 팀장/관리자 뷰 -->
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <!-- 1단계: 경영진 뷰 (고도화 건수 x AI 해결률 x 답변 품질 추이) -->
+            <!-- 1단계: 경영진 뷰 (안내형 AI 해결률 x 전체 참고 x 문서 개선 건수) -->
             <div class="lg:col-span-7 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span class="inline-block text-[10px] font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-full mb-1">1단계 · 성과 추이 (경영진 뷰)</span>
                   <h3 class="text-base font-bold text-zinc-900">🤖 AI가 실제로 더 똑똑해지고 있나? <span class="text-xs font-normal text-zinc-400 ml-1">(${esc(trendUnitLabel)})</span></h3>
-                  <p class="text-xs text-zinc-500 mt-0.5">목표: <b>답변 품질 통과율(4점+) 80%+</b> · <b>AI 자체 해결률 45%+</b> · <span class="text-violet-700 font-medium">※ 품질 점수는 채널톡 공식 자동 평가(alfCxScore) 기준</span></p>
+                  <p class="text-xs text-zinc-500 mt-0.5">목표: <b>안내형 핵심 문의 AI 해결률 65%+</b> · 전산 처리형(취소·반품·배송변경·클레임) 제외 기준</p>
                 </div>
               </div>
               <div class="grid grid-cols-3 gap-3">
-                <div class="relative group rounded-xl bg-violet-50/70 border border-violet-100 p-3 cursor-help">
-                  <div class="text-[11px] text-violet-800 font-semibold flex items-center gap-1">
-                    <span>AI 답변 품질 (4점+)</span>
-                    <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-violet-200/80 text-violet-800 text-[10px] font-bold">?</span>
+                <div class="relative group rounded-xl bg-teal-50/70 border border-teal-200/80 p-3 cursor-help">
+                  <div class="text-[11px] text-teal-800 font-semibold flex items-center gap-1">
+                    <span>🎯 안내형 AI 해결률</span>
+                    <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-teal-200/80 text-teal-900 text-[10px] font-bold">?</span>
                   </div>
                   <div class="hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 p-2.5 rounded-xl bg-zinc-900 text-white text-[11px] leading-relaxed font-normal shadow-lg z-50 pointer-events-none">
-                    <b>채널톡 공식 AI 평가 점수(alfCxScore)</b><br/>채널톡 AI(ALF)가 대화를 1~5점으로 자동 평가한 공식 지표 중 4점 이상 통과 비율입니다.<br/><span class="text-zinc-300">※ 자체 임의 채점 아님 · 채널톡 원본 엑셀 기준</span>
+                    <b>지식·안내형 10대 핵심 문의 기준</b><br/>문서(FAQ·아티클)로 AI가 직접 끝낼 수 있는 문의만 집계합니다.<br/><span class="text-zinc-300">포함: 제품정보·추천/비교·사용방법·제조일자·이벤트/행사·입고일정·구매처·마음박스·마일리지/쿠폰·가입/탈퇴</span>
                   </div>
-                  <div class="text-lg font-extrabold text-violet-900 tnum mt-0.5">${ai.cx_pass_rate !== null ? ai.cx_pass_rate + "%" : "-"}</div>
-                  <div class="text-[10px] text-violet-700">채널톡 공식 · 평가 ${fmtNum(ai.cx_eval)}건 · 저점 ${fmtNum(ai.cx_low3)}건</div>
+                  <div class="text-lg font-extrabold text-teal-900 tnum mt-0.5">${ai.info_rate !== null ? ai.info_rate + "%" : "-"}</div>
+                  <div class="text-[10px] text-teal-700">안내형 ${fmtNum(ai.info_cmp)} / ${fmtNum(ai.info_in)}건 (목표 65%+)</div>
                 </div>
-                <div class="rounded-xl bg-teal-50/60 border border-teal-100 p-3">
-                  <div class="text-[11px] text-teal-800 font-semibold">🤖 AI 자체 해결률</div>
-                  <div class="text-lg font-bold text-teal-900 tnum mt-0.5">${ai.self_rate !== null ? ai.self_rate + "%" : "-"}</div>
-                  <div class="text-[10px] text-teal-700">채팅 ${ai.chat_rate !== null ? ai.chat_rate + "%" : "-"} · 톡톡 ${ai.naver_rate !== null ? ai.naver_rate + "%" : "-"}</div>
+                <div class="rounded-xl bg-violet-50/70 border border-violet-100 p-3">
+                  <div class="text-[11px] text-violet-800 font-semibold">🛡️ AI 직접 처리 (방어)</div>
+                  <div class="text-lg font-extrabold text-violet-900 tnum mt-0.5">${fmtNum(ai.ai_completed)}건</div>
+                  <div class="text-[10px] text-violet-700">전체 해결률 ${ai.self_rate !== null ? ai.self_rate + "%" : "-"} (채팅 ${ai.chat_rate !== null ? ai.chat_rate + "%" : "-"} · 톡톡 ${ai.naver_rate !== null ? ai.naver_rate + "%" : "-"})</div>
                 </div>
-                <div class="rounded-xl bg-amber-50/70 border border-amber-200/70 p-3">
-                  <div class="text-[11px] text-amber-800 font-semibold">🛠️ AI 문서 개선 실적</div>
+                <div class="relative group rounded-xl bg-amber-50/70 border border-amber-200/70 p-3 cursor-help">
+                  <div class="text-[11px] text-amber-800 font-semibold flex items-center gap-1">
+                    <span>🛠️ 문서 개선 · 참고품질</span>
+                    <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-amber-200/80 text-amber-900 text-[10px] font-bold">?</span>
+                  </div>
+                  <div class="hidden group-hover:block absolute right-0 bottom-full mb-1.5 w-64 p-2.5 rounded-xl bg-zinc-900 text-white text-[11px] leading-relaxed font-normal shadow-lg z-50 pointer-events-none">
+                    <b>문서 개선 완료 & 채널톡 공식 품질(참고)</b><br/>ALF 모니터링 보드 완료 건수와 채널톡 자동 채점(alfCxScore 4점+) 참고 수치입니다.
+                  </div>
                   <div class="text-lg font-bold text-amber-900 tnum mt-0.5">${fmtNum(devAgg.done)}건</div>
-                  <div class="text-[10px] text-amber-700">완료율 ${devDoneRate !== null ? devDoneRate + "%" : "-"} · 평균 ${devAvgDays !== null ? devAvgDays + "일" : "-"}</div>
+                  <div class="text-[10px] text-amber-700">완료율 ${devDoneRate !== null ? devDoneRate + "%" : "-"} · 품질(참고) ${ai.cx_pass_rate !== null ? ai.cx_pass_rate + "%" : "-"}</div>
                 </div>
               </div>
               <div class="h-60">
@@ -751,27 +752,38 @@
               </div>
             </div>
 
-            <!-- 2단계: 팀장/관리자 뷰 (ALF 모니터링 보드 실시간 연동) -->
+            <!-- 2단계: 팀장/관리자 뷰 (ALF 모니터링 보드 실시간 연동 + 2주 후 재발 방지율) -->
             <div class="lg:col-span-5 bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm flex flex-col justify-between space-y-3">
               <div>
                 <div class="flex items-center justify-between gap-2">
                   <div>
-                    <span class="inline-block text-[10px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full mb-1">2단계 · 수정 관리 (팀장 뷰)</span>
-                    <h3 class="text-base font-bold text-zinc-900">📋 발견된 AI 문제, 빠짐없이 고치고 있나?</h3>
+                    <span class="inline-block text-[10px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full mb-1">2단계 · 수정·재발 관리 (팀장 뷰)</span>
+                    <h3 class="text-base font-bold text-zinc-900">📋 발견된 AI 문제, 고치고 재발 안 했나?</h3>
                   </div>
                   <a href="https://docs.google.com/spreadsheets/d/1mxEyU4WRbGnOxu7cKnJyUowd3bpOFeXcNSfN2GyjsIA/edit" target="_blank" rel="noopener" class="text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg whitespace-nowrap">시트 열기 ↗</a>
                 </div>
-                <p class="text-xs text-zinc-500 mt-0.5">ALF 모니터링 보드 연동 (${esc(ctx.label)} 기준 · 목표 완료율 95%+)</p>
+                <p class="text-xs text-zinc-500 mt-0.5">ALF 모니터링 보드 연동 (${esc(ctx.label)} 기준 · 수정 95%+ · 재발방지 90%+)</p>
 
                 <!-- 선택 기간 처리 현황 요약 (좌측 필터 연동) -->
-                <div class="grid grid-cols-2 gap-2 mt-3">
-                  <div class="rounded-xl bg-teal-50/70 border border-teal-100 px-3 py-2">
-                    <div class="text-[10px] text-teal-800 font-semibold">선택 기간 수정 완료</div>
-                    <div class="text-base font-extrabold text-teal-900 tnum">${fmtNum(devAgg.done)} <span class="text-xs font-medium text-teal-700">/ ${fmtNum(devAgg.total)}건</span></div>
+                <div class="grid grid-cols-3 gap-2 mt-3">
+                  <div class="rounded-xl bg-teal-50/70 border border-teal-100 px-2.5 py-2">
+                    <div class="text-[10px] text-teal-800 font-semibold">수정 완료</div>
+                    <div class="text-sm font-extrabold text-teal-900 tnum mt-0.5">${fmtNum(devAgg.done)} <span class="text-[11px] font-medium text-teal-700">/ ${fmtNum(devAgg.total)}건</span></div>
                   </div>
-                  <div class="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
-                    <div class="text-[10px] text-zinc-600 font-semibold">완료율 · 평균 소요</div>
-                    <div class="text-base font-extrabold text-zinc-900 tnum">${devDoneRate !== null ? devDoneRate + "%" : "-"} <span class="text-xs font-medium text-zinc-500">(${devAvgDays !== null ? devAvgDays + "일" : "-"})</span></div>
+                  <div class="rounded-xl bg-zinc-50 border border-zinc-200/80 px-2.5 py-2">
+                    <div class="text-[10px] text-zinc-600 font-semibold">완료율 · 소요</div>
+                    <div class="text-sm font-extrabold text-zinc-900 tnum mt-0.5">${devDoneRate !== null ? devDoneRate + "%" : "-"} <span class="text-[11px] font-medium text-zinc-500">(${devAvgDays !== null ? devAvgDays + "일" : "-"})</span></div>
+                  </div>
+                  <div class="relative group rounded-xl bg-indigo-50/70 border border-indigo-100 px-2.5 py-2 cursor-help">
+                    <div class="text-[10px] text-indigo-800 font-semibold flex items-center gap-0.5">
+                      <span>재발 방지율</span>
+                      <span class="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-indigo-200/80 text-indigo-900 text-[9px] font-bold">?</span>
+                    </div>
+                    <div class="hidden group-hover:block absolute right-0 bottom-full mb-1.5 w-60 p-2.5 rounded-xl bg-zinc-900 text-white text-[11px] leading-relaxed font-normal shadow-lg z-50 pointer-events-none">
+                      <b>2주 후 재발 방지율 (목표 90%+)</b><br/>ALF 모니터링 보드 <b>N열(재발여부)</b>에 '미재발' / '재발'을 기록하면 자동 집계됩니다.
+                    </div>
+                    <div class="text-sm font-extrabold text-indigo-900 tnum mt-0.5">${devRecurPreventRate !== null ? devRecurPreventRate + "%" : "체크 대기"}</div>
+                    <div class="text-[9px] text-indigo-600">확인 ${fmtNum(devAgg.recur_checked)} · 재발 ${fmtNum(devAgg.recur_fail)}</div>
                   </div>
                 </div>
 
@@ -821,18 +833,18 @@
             </div>
           </div>
 
-          <!-- 3단계 · 실무자 뷰 (핵심 이관 TOP 5 월별 AI 해결률 추이 + 신호등) -->
+          <!-- 3단계 · 실무자 뷰 (안내형 핵심 6대 문의 월별 AI 해결률 추이 + 신호등) -->
           <div class="bg-white rounded-2xl border border-zinc-200/80 p-5 shadow-sm space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span class="inline-block text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full mb-1">3단계 · 우선순위 타겟 (실무자 뷰)</span>
-                <h3 class="text-base font-bold text-zinc-900">🎯 다음 주에 뭐부터 고쳐야 AI가 제일 빨리 똑똑해지나?</h3>
-                <p class="text-xs text-zinc-500 mt-0.5">상담원 이관이 가장 많은 핵심 5대 문의의 최근 마감 4개월 AI 해결률 추이 (주간 소표본 왜곡 방지를 위해 월간 집계 고정)</p>
+                <h3 class="text-base font-bold text-zinc-900">🎯 다음 주에 어떤 문서를 고쳐야 AI 해결률이 바로 오르나?</h3>
+                <p class="text-xs text-zinc-500 mt-0.5">전산 처리형(취소·반품) 제외 · 문서(FAQ·아티클) 보강으로 즉시 개선 가능한 <b>안내형 핵심 6대 문의</b> 최근 4개월 추이</p>
               </div>
               <div class="flex items-center gap-2 text-[11px] text-zinc-500">
-                <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">🟢 개선 중 (+3%p↑)</span>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">🟢 우수 / 개선 중 (65%↑·+3%p↑)</span>
                 <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold">🟡 유지</span>
-                <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold">🔴 집중 보강 필요</span>
+                <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold">🔴 집중 보강 (45%↓·하락)</span>
               </div>
             </div>
             <div class="overflow-x-auto">
@@ -873,9 +885,9 @@
                             const lastRate = stableRates.length ? stableRates[stableRates.length - 1] : null;
                             let badge = `<span class="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 font-semibold">표본 수집중</span>`;
                             if (diff !== null) {
-                              if (diff >= 3.0) {
-                                badge = `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">🟢 개선 중</span>`;
-                              } else if (diff <= -3.0 || (lastRate !== null && lastRate < 35)) {
+                              if ((lastRate !== null && lastRate >= 65) || diff >= 3.0) {
+                                badge = `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">🟢 ${lastRate !== null && lastRate >= 65 ? "목표 달성" : "개선 중"}</span>`;
+                              } else if (diff <= -3.0 || (lastRate !== null && lastRate < 45)) {
                                 badge = `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">🔴 집중 보강</span>`;
                               } else {
                                 badge = `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">🟡 유지</span>`;
@@ -1084,14 +1096,16 @@
     if (chartAiTrend) { chartAiTrend.destroy(); chartAiTrend = null; }
 
     const labels = trendKeys.map((k) => (isWeek ? k.replace(/^\d{4}-/, "") : k.slice(5) + "월"));
+    const infoRates = [];
     const selfRates = [];
-    const cxPassRates = [];
+    const targetLine = [];
     const devCounts = [];
 
     for (const k of trendKeys) {
       const d = aiMap[k];
+      infoRates.push(d && d.info_in ? +((d.info_cmp / d.info_in) * 100).toFixed(1) : null);
       selfRates.push(d && d.ai_inflow ? +((d.ai_completed / d.ai_inflow) * 100).toFixed(1) : null);
-      cxPassRates.push(d && d.cx_eval ? +((d.cx_pass4 / d.cx_eval) * 100).toFixed(1) : null);
+      targetLine.push(65);
       const dv = devMap ? devMap[k] : null;
       devCounts.push(dv ? dv.done || 0 : 0);
     }
@@ -1099,25 +1113,45 @@
     const datasets = [
       {
         type: "line",
-        label: "AI 답변 품질 (4점+) %",
-        data: cxPassRates,
-        borderColor: "#7c3aed",
-        backgroundColor: "rgba(124,58,237,0.08)",
-        borderWidth: 2.5,
+        label: "안내형 AI 해결률 % (핵심 KPI)",
+        data: infoRates,
+        borderColor: "#0f766e",
+        backgroundColor: "rgba(15,118,110,0.08)",
+        borderWidth: 2.8,
         tension: 0.25,
         spanGaps: true,
         pointRadius: 4,
+        yAxisID: "y",
+        datalabels: {
+          display: true,
+          align: "top",
+          offset: 4,
+          color: "#0f766e",
+          font: { size: 10, weight: "bold" },
+          formatter: (v) => (v !== null && v !== undefined ? v.toFixed(0) + "%" : ""),
+        },
+      },
+      {
+        type: "line",
+        label: "전체 AI 해결률 % (참고)",
+        data: selfRates,
+        borderColor: "#7c3aed",
+        borderWidth: 1.8,
+        borderDash: [3, 3],
+        tension: 0.25,
+        pointRadius: 2.5,
         yAxisID: "y",
         datalabels: { display: false },
       },
       {
         type: "line",
-        label: "AI 자체 해결률 %",
-        data: selfRates,
-        borderColor: "#0f766e",
-        borderWidth: 2.5,
-        tension: 0.25,
-        pointRadius: 3.5,
+        label: "목표 (65%)",
+        data: targetLine,
+        borderColor: "#ef4444",
+        borderDash: [5, 5],
+        borderWidth: 1.5,
+        pointRadius: 0,
+        fill: false,
         yAxisID: "y",
         datalabels: { display: false },
       },
@@ -1149,9 +1183,10 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        layout: { padding: { top: 12, right: 6 } },
         plugins: { legend: { position: "top", labels: { boxWidth: 12, font: { size: 11 } } } },
         scales: {
-          y: { position: "left", suggestedMin: 20, max: 100, ticks: { callback: (v) => v + "%", font: { size: 11 } } },
+          y: { position: "left", min: 0, max: 105, ticks: { callback: (v) => (v <= 100 ? v + "%" : ""), font: { size: 11 } } },
           y1: {
             position: "right",
             display: true,
