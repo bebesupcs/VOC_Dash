@@ -801,7 +801,23 @@ def sync_user_chats(client, conn, sync_days_back=45, batch_size=200, full_sync=F
                     or ""
                 )
                 medium_name = clean_text(chat.get("mediumName") or contact_medium).lower()
-                direction = clean_text(chat.get("direction") or "INBOUND").lower()
+
+                # 채널톡 Open API v5는 direction 필드를 미제공하므로 source 구조로 상담사 발신(OUTBOUND) 정확 판별:
+                # - 고객 인입: page(채팅) / workflow(전화 IVR·챗봇) / supportBot / appMessenger(네이버톡톡) 중 하나 이상 존재
+                # - 외부몰 게시판(스마트스토어 등): source.medium.mediumType == 'app'
+                # - 상담사 먼저 발신(채팅 OUT / 전화 OUT): 위 인입 소스 없이 mediumType이 native/phone 계열
+                raw_dir = clean_text(chat.get("direction")).lower()
+                if raw_dir in ("inbound", "outbound"):
+                    direction = raw_dir
+                else:
+                    src_medium_type = clean_text(medium_obj.get("mediumType")).lower()
+                    has_inbound_source = any(
+                        source.get(k) for k in ("page", "workflow", "supportBot", "appMessenger", "marketing", "campaign")
+                    )
+                    if not has_inbound_source and src_medium_type in ("native", "phone", "phonenumber", "phone_number"):
+                        direction = "outbound"
+                    else:
+                        direction = "inbound"
 
                 assignee_id = clean_id(chat.get("assigneeId"))
 

@@ -199,8 +199,9 @@ def _classify_pair(prev, curr, diff_hours=0.0, has_recent_missed_outbound=False)
     ):
         return "bot_ivr_handoff", "", False
 
-    # 2-2. 단순 감사·스티커 종결 응답 & 0.0h 빈 중복 로그
-    if curr_issue_n in POLITE_CLOSING_ONLY:
+    # 2-2. 단순 감사·스티커 종결 응답 & 0.0h 빈 중복 로그 (문장부호 !~.^ 등 제거 후 비교)
+    curr_issue_clean = re.sub(r"[!?.~^ㅎㅋ♥❤️😊🙏]+", "", curr_issue_n)
+    if curr_issue_n in POLITE_CLOSING_ONLY or (curr_issue_clean and curr_issue_clean in POLITE_CLOSING_ONLY):
         return "excluded_normal", "단순 감사·종결 응답", False
     if diff_hours <= 0.05 and not prev_tags_n and not curr_tags_n and not prev_n and not curr_n:
         return "excluded_normal", "시스템 중복 로그", False
