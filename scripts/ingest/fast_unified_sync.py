@@ -457,6 +457,112 @@ def sync_channeltalk_api_fast(days=7, log_func=print):
         return False, str(e)
 
 
+def sync_board_auto_from_channeltalk(log_func=print):
+    """채널톡 연동 외부몰(mediumName) 기반 게시판 하이브리드 자동 카운팅 (config/voc_settings.json 기준)"""
+    t0 = time.time()
+    try:
+        from core.voc_settings import get_board_auto_config
+        from import_boards import date_parts, day_name_from_date, now, rhash
+        ba = get_board_auto_config()
+    except Exception as e:
+        log_func(f"  ⚠️ 게시판 자동 카운팅 설정 로드 건너뜀: {e}")
+        return False, 0
+
+    if not ba.get("enabled") or not ba.get("medium_name_to_mall_lower"):
+        return False, 0
+
+    start_date = ba["start_date"]
+    med_map = ba["medium_name_to_mall_lower"]
+    auto_malls = sorted(set(med_map.values()))
+
+    if not DB_PATH.exists():
+        return False, 0
+
+    conn = sqlite3.connect(str(DB_PATH), timeout=30)
+    cur = conn.cursor()
+
+    # 1. start_date 이후 userchat에서 연동 몰별·일자별 자동 집계
+    rows = cur.execute("""
+        SELECT COALESCE(report_date, DATE(managedAt)) AS dt, LOWER(TRIM(COALESCE(mediumName, ''))) AS med, COUNT(*) AS cnt
+        FROM userchat
+        WHERE COALESCE(report_date, DATE(managedAt)) >= ?
+          AND TRIM(COALESCE(mediumName, '')) != ''
+        GROUP BY dt, med
+    """, (start_date,)).fetchall()
+
+    # (dt, mall_name) -> count 합산
+    auto_counts = {}
+    dates_seen = set()
+    for dt, med, cnt in rows:
+        if not dt:
+            continue
+        mall = med_map.get(med)
+        if mall:
+            dates_seen.add(dt)
+            auto_counts[(dt, mall)] = auto_counts.get((dt, mall), 0) + int(cnt or 0)
+
+    # start_date 이후 기존 board_daily_counts에 있는 날짜도 포함해 연동 몰 수기값과의 이중 합산 원천 차단
+    existing_dates = cur.execute(
+        "SELECT DISTINCT date FROM board_daily_counts WHERE date >= ?", (start_date,)
+    ).fetchall()
+    for (dt,) in existing_dates:
+        if dt:
+            dates_seen.add(dt)
+
+    if not dates_seen:
+        conn.close()
+        return False, 0
+
+    now_time = now()
+    batch_rows = []
+    total_auto_cnt = 0
+    for d in sorted(dates_seen):
+        parts = date_parts(d)
+        day_name = day_name_from_date(d)
+        for mall in auto_malls:
+            cnt = auto_counts.get((d, mall), 0)
+            total_auto_cnt += cnt
+            bkey = f"{d}_{mall}"
+            base_dict = {
+                "board_key": bkey, "date": d,
+                "year": parts["year"], "month": parts["month"],
+                "week_num": parts["week_num"], "week": parts["week"],
+                "week_of_month": parts["week_of_month"],
+                "week_start_date": parts["week_start_date"],
+                "week_end_date": parts["week_end_date"],
+                "quarter": parts["quarter"], "day_name": day_name,
+                "mall_name": mall, "board_count": cnt,
+            }
+            batch_rows.append((
+                bkey, d, str(parts["year"] or ""), parts["month"] or "",
+                parts["week_num"], parts["week"] or "", parts["week_of_month"] or "",
+                parts["week_start_date"] or "", parts["week_end_date"] or "",
+                parts["quarter"] or "", day_name or "", mall, cnt,
+                "ChannelTalk_AutoBoard", "ChannelTalk_mediumName", "AutoBoard",
+                now_time, now_time, rhash(base_dict)
+            ))
+
+    cur.executemany("""
+        INSERT OR REPLACE INTO board_daily_counts (
+            board_key, date, year, month, week_num, week, week_of_month,
+            week_start_date, week_end_date, quarter, day_name, mall_name,
+            board_count, __source_file, __source_path, __source_sheet,
+            __file_modified_time, __imported_at, __row_hash
+        ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?,
+            ?, ?, ?, ?,
+            ?, ?, ?
+        )
+    """, batch_rows)
+    conn.commit()
+    conn.close()
+
+    elapsed = time.time() - t0
+    log_func(f"  ✨ [게시판 자동 카운팅] {start_date}~ 연동 {len(auto_malls)}개 몰 총 {total_auto_cnt}건 자동 병합 완료 ({elapsed:.2f}초)")
+    return True, total_auto_cnt
+
+
 def run_fast_patch(force_export=False, sync_api=False, api_days=7):
     """통합 원터치 고속 패치 실행 함수"""
     t_start = time.time()
@@ -491,7 +597,10 @@ def run_fast_patch(force_export=False, sync_api=False, api_days=7):
     if sync_api:
         ct_api_changed, _ = sync_channeltalk_api_fast(days=api_days, log_func=lambda m: log(m, log_file))
 
-    any_changed = tag_changed or shipment_changed or board_changed or ct_excel_changed or ct_api_changed or force_export
+    # 5-2. 채널톡 연동 외부몰 게시판 하이브리드 자동 카운팅 병합 (config/voc_settings.json 기준)
+    auto_board_changed, _ = sync_board_auto_from_channeltalk(lambda m: log(m, log_file))
+
+    any_changed = tag_changed or shipment_changed or board_changed or ct_excel_changed or ct_api_changed or auto_board_changed or force_export
 
     if any_changed:
         log("▶ [대시보드 반영] VOC 웹 대시보드 실데이터(data.js, data.json) 고속 추출 중...", log_file)

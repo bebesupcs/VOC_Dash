@@ -140,15 +140,31 @@ def start_gdrive_auto_sync(interval_seconds=1800):
 
 
 def start_weekly_briefing_scheduler(to_email="cx@bebesup.co.kr", target_weekday=2, target_hour=16, target_minute=0):
-    """매주 지정 요일/시각(기본: 수요일 16:00 KST)에 직전 마감 주차 VOC 브리핑 메일 자동 발송"""
+    """config/voc_settings.json의 weekly_briefing 설정에 따라 매주 직전 마감 주차 VOC 브리핑 메일 자동 발송"""
     def _worker():
         state_file = PROJECT_ROOT / "logs" / "last_briefing_sent.json"
         state_file.parent.mkdir(parents=True, exist_ok=True)
         while True:
             try:
+                cur_enabled = True
+                cur_to = to_email
+                cur_wd = target_weekday
+                cur_h = target_hour
+                cur_m = target_minute
+                try:
+                    from core.voc_settings import get_briefing_schedule
+                    sched = get_briefing_schedule()
+                    cur_enabled = sched["enabled"]
+                    cur_to = sched["to_email"]
+                    cur_wd = sched["send_weekday"]
+                    cur_h = sched["send_hour"]
+                    cur_m = sched["send_minute"]
+                except Exception:
+                    pass
+
                 now = datetime.now()
                 today_key = now.strftime("%Y-%m-%d")
-                if now.weekday() == target_weekday and now.hour == target_hour and now.minute == target_minute:
+                if cur_enabled and now.weekday() == cur_wd and now.hour == cur_h and now.minute == cur_m:
                     already_sent = False
                     if state_file.exists():
                         try:
@@ -158,18 +174,18 @@ def start_weekly_briefing_scheduler(to_email="cx@bebesup.co.kr", target_weekday=
                         except Exception:
                             pass
                     if not already_sent:
-                        print(f"[SCHEDULER] 정기 주간 VOC 브리핑 자동 발송 시작 -> {to_email}")
+                        print(f"[SCHEDULER] 정기 주간 VOC 브리핑 자동 발송 시작 -> {cur_to}")
                         sys.path.append(str(Path(__file__).resolve().parent))
                         import send_weekly_briefing
                         importlib.reload(send_weekly_briefing)
-                        ok = send_weekly_briefing.send_weekly_briefing_email(to_email, week_key="auto", attach_pdf=True)
+                        ok = send_weekly_briefing.send_weekly_briefing_email(cur_to, week_key="auto", attach_pdf=True)
                         if ok:
                             state_file.write_text(json.dumps({
                                 "last_sent_date": today_key,
                                 "sent_at": now.strftime("%Y-%m-%d %H:%M:%S"),
-                                "to": to_email
+                                "to": cur_to
                             }, ensure_ascii=False, indent=2), encoding="utf-8")
-                            print(f"[SCHEDULER] 정기 주간 VOC 브리핑 자동 발송 완료 -> {to_email}")
+                            print(f"[SCHEDULER] 정기 주간 VOC 브리핑 자동 발송 완료 -> {cur_to}")
             except Exception as e:
                 print(f"[SCHEDULER] 주간 브리핑 스케줄러 오류: {e}")
             time.sleep(30)

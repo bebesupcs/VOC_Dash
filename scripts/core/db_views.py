@@ -32,12 +32,19 @@ def drop_legacy_powerbi_views(conn):
 def create_fact_voc_view(conn):
     """베베숲 VOC 대시보드/리포트 공용 fact_voc 뷰를 생성/갱신합니다.
 
-    report_date를 기준으로 수요일~차주 화요일 운영주차 규칙을 적용하며,
-    운영주의 평일 다수 월은 수~화 구조상 그 주의 금요일(+2일)이 속한 월과 같습니다.
+    config/voc_settings.json의 operational_week 설정(기본: 수요일~차주 화요일)을 동적으로 반영합니다.
     """
+    try:
+        from core.voc_settings import get_sqlite_week_start_offset, get_sqlite_anchor_offset
+        ws_offset = get_sqlite_week_start_offset()
+        anchor_offset = get_sqlite_anchor_offset()
+    except Exception:
+        ws_offset = 4
+        anchor_offset = 2
+
     drop_legacy_powerbi_views(conn)
     conn.execute("DROP VIEW IF EXISTS fact_voc")
-    conn.execute("""
+    conn.execute(f"""
     CREATE VIEW fact_voc AS
     WITH base AS (
         SELECT
@@ -50,7 +57,7 @@ def create_fact_voc_view(conn):
             base.*,
             DATE(
                 __basis_date,
-                '-' || ((CAST(STRFTIME('%w', __basis_date) AS INTEGER) + 4) % 7) || ' days'
+                '-' || ((CAST(STRFTIME('%w', __basis_date) AS INTEGER) + {ws_offset}) % 7) || ' days'
             ) AS __week_start_date
         FROM base
     ),
@@ -58,7 +65,7 @@ def create_fact_voc_view(conn):
         SELECT
             period_week.*,
             DATE(__week_start_date, '+6 days') AS __week_end_date,
-            DATE(__week_start_date, '+2 days') AS __week_anchor_date
+            DATE(__week_start_date, '+{anchor_offset} days') AS __week_anchor_date
         FROM period_week
     )
     SELECT

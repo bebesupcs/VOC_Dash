@@ -1,0 +1,40 @@
+{
+  "_comment": "베베숲 VOC 대시보드 전사 통합 운영 설정 파일 (이 파일 1곳만 수정하면 수집·DB뷰·대시보드·메일 스케줄에 자동 반영됩니다)",
+  "operational_week": {
+    "start_weekday": 2,
+    "start_weekday_note": "Python weekday 기준: 0=월, 1=화, 2=수(수~화), 3=목(목~수), 4=금, 5=토, 6=일",
+    "cutoff_hour": 17,
+    "cutoff_minute": 0,
+    "work_start_hour": 10,
+    "work_end_hour": 17
+  },
+  "weekly_briefing": {
+    "enabled": true,
+    "to_email": "cx@bebesup.co.kr",
+    "send_weekday": 2,
+    "send_weekday_note": "0=월, 1=화, 2=수, 3=목, 4=금",
+    "send_hour": 16,
+    "send_minute": 0
+  },
+  "board_auto_counting": {
+    "enabled": true,
+    "start_date": "2026-12-23",
+    "start_date_note": "이 날짜(12월 4주 수요일)부터 연동 몰은 채널톡 mediumName 자동 카운트를 정본으로 사용 (미연동 몰은 구글 시트 수기값 유지)",
+    "medium_name_to_mall": {
+      "appSmartStore": "네이버(+마마)",
+      "appKakaoStore": "카카오",
+      "appGs": "GS이숍",
+      "appElevenst": "11번가",
+      "appShinsegae": "SSG",
+      "oliveyoung": "올리브영"
+    },
+    "medium_id_to_name": {
+      "69dc832eaa582f4befdd": "appSmartStore",
+      "6afbea6a8a2998e477ef": "appKakaoStore",
+      "6afe8fa32efcd6735baa": "appGs",
+      "6afc1c6cb033bcde0fcc": "appElevenst",
+      "6b0f72c782da84ebdd91": "appShinsegae",
+      "6ab9c99a98443dfa9ca9": "oliveyoung"
+    }
+  }
+}

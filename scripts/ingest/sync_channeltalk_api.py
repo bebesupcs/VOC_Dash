@@ -800,7 +800,13 @@ def sync_user_chats(client, conn, sync_days_back=45, batch_size=200, full_sync=F
                     or chat.get("mediumType")
                     or ""
                 )
-                medium_name = clean_text(chat.get("mediumName") or contact_medium).lower()
+                medium_id = clean_text(medium_obj.get("mediumId") or "")
+                try:
+                    from core.voc_settings import resolve_medium_name
+                    resolved_med = resolve_medium_name(contact_medium, medium_id, clean_text(chat.get("mediumName")))
+                except Exception:
+                    resolved_med = clean_text(chat.get("mediumName") or contact_medium)
+                medium_name = resolved_med if resolved_med in ("appSmartStore", "appKakaoStore", "appGs", "appElevenst", "appShinsegae", "oliveyoung") else resolved_med.lower()
 
                 # 채널톡 Open API v5는 direction 필드를 미제공하므로 source 구조로 상담사 발신(OUTBOUND) 정확 판별:
                 # - 고객 인입: page(채팅) / workflow(전화 IVR·챗봇) / supportBot / appMessenger(네이버톡톡) 중 하나 이상 존재
