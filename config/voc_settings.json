@@ -17,7 +17,7 @@
     "send_minute": 0
   },
   "board_auto_counting": {
-    "enabled": true,
+    "enabled": false,
     "start_date": "2026-12-23",
     "start_date_note": "이 날짜(12월 4주 수요일)부터 연동 몰은 채널톡 mediumName 자동 카운트를 정본으로 사용 (미연동 몰은 구글 시트 수기값 유지)",
     "medium_name_to_mall": {
