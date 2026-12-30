@@ -167,6 +167,78 @@ def sync_board_from_google_sheet(log_func=print):
                     else:
                         cell_target.value = None
 
+        # 3-3. 채널톡 연동 외부몰 자동 카운팅 셀 정밀 반영 (서식 100% 보존, config/voc_settings.json 기준)
+        auto_merged_cnt = 0
+        try:
+            import sqlite3
+            from core.voc_settings import get_board_auto_config
+            ba = get_board_auto_config()
+            if ba.get("enabled") and ba.get("medium_name_to_mall_lower"):
+                start_dt = ba["start_date"]
+                med_map = ba["medium_name_to_mall_lower"]
+                auto_malls = sorted(set(med_map.values()))
+                db_candidates = [
+                    Path("/data/db/channeltalk_voc.db"),
+                    Path(r"X:\11. VOC, CCM 자료 등\1. VOC 불만접수현황\db\channeltalk_voc.db"),
+                ]
+                db_file = next((p for p in db_candidates if p.exists()), None)
+                if db_file:
+                    conn = sqlite3.connect(str(db_file), timeout=20)
+                    urows = conn.execute("""
+                        SELECT COALESCE(report_date, DATE(managedAt)) AS dt,
+                               LOWER(TRIM(COALESCE(mediumName, ''))) AS med,
+                               COUNT(*) AS cnt
+                        FROM userchat
+                        WHERE COALESCE(report_date, DATE(managedAt)) >= ?
+                          AND TRIM(COALESCE(mediumName, '')) != ''
+                        GROUP BY dt, med
+                    """, (start_dt,)).fetchall()
+                    conn.close()
+
+                    auto_counts = {}
+                    for dt_val, med_val, cnt_val in urows:
+                        m_target = med_map.get(med_val)
+                        if dt_val and m_target:
+                            auto_counts[(dt_val, m_target)] = auto_counts.get((dt_val, m_target), 0) + int(cnt_val or 0)
+
+                    # start_dt 이후 행에 대해 자동 연동 몰 셀을 정밀 덮어쓰기 (이중 합산 방지)
+                    for ndt, row_idx in sorted(tpl_date_row.items()):
+                        if ndt < start_dt:
+                            continue
+                        for mall_name in auto_malls:
+                            if mall_name in tpl_col_map:
+                                c_val = auto_counts.get((ndt, mall_name), 0)
+                                ws.cell(row_idx, tpl_col_map[mall_name]).value = c_val if c_val > 0 else 0
+                                auto_merged_cnt += c_val
+
+                        # 해당 행의 '전체합계' 컬럼이 숫자로 되어 있으면 일자 합계 재계산 (수식이면 그대로 보존)
+                        if "전체합계" in tpl_col_map:
+                            tot_cell = ws.cell(row_idx, tpl_col_map["전체합계"])
+                            if not (isinstance(tot_cell.value, str) and tot_cell.value.startswith("=")):
+                                row_sum = 0
+                                for m_col_name, m_col_idx in tpl_col_map.items():
+                                    if m_col_name in ("일자", "전체합계") or "합계" in m_col_name:
+                                        continue
+                                    v = ws.cell(row_idx, m_col_idx).value
+                                    if isinstance(v, (int, float)):
+                                        row_sum += int(v)
+                                tot_cell.value = row_sum
+
+                    # 3행(상단 요약행) 연동 몰 합계도 수식이 아닌 경우 최신 합계로 재계산
+                    for mall_name in auto_malls + (["전체합계"] if "전체합계" in tpl_col_map else []):
+                        if mall_name in tpl_col_map:
+                            sum_cell = ws.cell(3, tpl_col_map[mall_name])
+                            if not (isinstance(sum_cell.value, str) and sum_cell.value.startswith("=")):
+                                col_sum = 0
+                                for r_i in tpl_date_row.values():
+                                    v = ws.cell(r_i, tpl_col_map[mall_name]).value
+                                    if isinstance(v, (int, float)):
+                                        col_sum += int(v)
+                                sum_cell.value = col_sum
+                    log_func(f"  ✨ [엑셀 자동 적재] 게시판_통합운영.xlsx에 채널톡 연동 {len(auto_malls)}개 몰 ({start_dt}~, {auto_merged_cnt}건) 서식 보존 반영 완료!")
+        except Exception as ae:
+            log_func(f"  ⚠️ 게시판 엑셀 채널톡 자동 적재 건너뜀: {ae}")
+
         # 4. 대상 경로에 저장
         target_paths = [NAS_BOARD_FILE, BACKUP_BOARD_FILE, CONTAINER_BOARD_FILE]
         saved_any = False
