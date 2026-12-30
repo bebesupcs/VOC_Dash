@@ -542,7 +542,7 @@ def extract_dashboard_data(db_path, out_dir):
 
         # 신규 연동 외부몰(게시판)은 구글 시트 게시판과 이중 집계되지 않도록 채팅/전화 모수에서 제외하되,
         # 품질 클레임(제품사용) 건은 품질 클레임 집계/상세에 포함되도록 channel='게시판'으로 유지
-        if is_board_channel and not is_quality_claim:
+        if is_board_channel and not (is_quality_claim or is_service_claim):
             continue
 
         if is_phone:
