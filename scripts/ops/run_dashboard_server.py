@@ -531,6 +531,21 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(json.dumps({"ok": True, "message": "Server restarting..."}, ensure_ascii=False).encode("utf-8"))
             threading.Timer(1.0, lambda: os._exit(0)).start()
             return
+        elif clean_path == "/api/admin/search_chats":
+            self.handle_admin_search_chats(self._read_json_body())
+            return
+        elif clean_path == "/api/admin/update_chat_tags":
+            self.handle_admin_update_chat_tags(self._read_json_body())
+            return
+        elif clean_path == "/api/admin/delete_chat":
+            self.handle_admin_delete_chat(self._read_json_body())
+            return
+        elif clean_path == "/api/admin/sql_query":
+            self.handle_admin_sql_query(self._read_json_body())
+            return
+        elif clean_path == "/api/admin/rebuild_dashboard":
+            self.handle_admin_rebuild_dashboard(self._read_json_body())
+            return
     def handle_export_pdf(self, target_period=None, target_mode="weekly", risk_enabled=False, out_format="pdf"):
         try:
             import asyncio
@@ -1058,6 +1073,321 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.end_headers()
         self.wfile.write(json.dumps({"ok": True, "count": len(emps)}, ensure_ascii=False).encode("utf-8"))
+
+    # ==========================================================
+    # 관리자 전용 DB · 상담 관리 및 SQL 콘솔 API
+    # ==========================================================
+    def _send_json(self, status_code, payload):
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8"))
+
+    def _read_json_body(self):
+        content_length = int(self.headers.get("Content-Length", 0))
+        body_bytes = self.rfile.read(content_length) if content_length > 0 else b""
+        if not body_bytes:
+            return {}
+        try:
+            return json.loads(body_bytes.decode("utf-8"))
+        except Exception:
+            return {}
+
+    def _verify_admin_user(self, body_data):
+        admin_user = body_data.get("admin_user") or {}
+        ident = (admin_user.get("username") or admin_user.get("id") or "").strip()
+        if not ident:
+            self._send_json(403, {"ok": False, "error": "관리자(admin) 인증 정보가 없습니다."})
+            return None
+        found = employee_auth.find_employee(ident, PROJECT_ROOT)
+        if not found or found.get("role") != "admin":
+            self._send_json(403, {"ok": False, "error": "관리자(admin) 권한이 필요합니다."})
+            return None
+        return found
+
+    def _get_live_db_path(self):
+        from voc_paths import get_default_db_path
+        db_path = get_default_db_path()
+        if not db_path.exists():
+            fallback = Path(r"D:\VOC_SHARE\11. VOC, CCM 자료 등\1. VOC 불만접수현황\db\channeltalk_voc.db")
+            if fallback.exists():
+                return fallback
+        return db_path
+
+    def _audit_admin_db(self, admin_found, action, target, detail):
+        try:
+            employee_auth.record_audit_log({
+                "action": action,
+                "username": admin_found.get("username", "admin"),
+                "name": admin_found.get("name", ""),
+                "dept": admin_found.get("dept", "CX팀"),
+                "role": "admin",
+                "target": str(target)[:200],
+                "detail": str(detail)[:500],
+                "ip": self.get_client_ip(),
+                "user_agent": self.headers.get("User-Agent", "")[:100]
+            }, PROJECT_ROOT)
+        except Exception:
+            pass
+
+    def handle_admin_search_chats(self, body_data):
+        admin_found = self._verify_admin_user(body_data)
+        if not admin_found:
+            return
+        import sqlite3
+        q = str(body_data.get("q") or "").strip()
+        limit = min(max(int(body_data.get("limit") or 50), 1), 100)
+        db_path = self._get_live_db_path()
+        if not db_path.exists():
+            self._send_json(500, {"ok": False, "error": f"DB 파일을 찾을 수 없습니다: {db_path}"})
+            return
+        try:
+            conn = sqlite3.connect(str(db_path), timeout=15)
+            conn.row_factory = sqlite3.Row
+            cur = conn.cursor()
+            if q:
+                like = f"%{q}%"
+                sql = """
+                    SELECT u.id, u.managedAt, u.report_date, u.week, u.name, u.tags, u.journey,
+                           u.mediumName, u.direction, u.__source_file,
+                           d.product_name, d.mall_name, d.customer_issue
+                    FROM userchat u
+                    LEFT JOIN userchat_description d ON u.id = d.id
+                    WHERE u.id LIKE ?
+                       OR u.name LIKE ?
+                       OR u.tags LIKE ?
+                       OR u.report_date LIKE ?
+                       OR u.managedAt LIKE ?
+                       OR d.product_name LIKE ?
+                       OR d.customer_issue LIKE ?
+                    ORDER BY COALESCE(u.managedAt, u.report_date, '') DESC
+                    LIMIT ?
+                """
+                rows = [dict(r) for r in cur.execute(sql, (like, like, like, like, like, like, like, limit)).fetchall()]
+            else:
+                sql = """
+                    SELECT u.id, u.managedAt, u.report_date, u.week, u.name, u.tags, u.journey,
+                           u.mediumName, u.direction, u.__source_file,
+                           d.product_name, d.mall_name, d.customer_issue
+                    FROM userchat u
+                    LEFT JOIN userchat_description d ON u.id = d.id
+                    ORDER BY COALESCE(u.managedAt, u.report_date, '') DESC
+                    LIMIT ?
+                """
+                rows = [dict(r) for r in cur.execute(sql, (limit,)).fetchall()]
+            conn.close()
+            self._send_json(200, {"ok": True, "rows": rows, "count": len(rows), "db_path": str(db_path)})
+        except Exception as e:
+            self._send_json(500, {"ok": False, "error": f"상담 조회 오류: {e}"})
+
+    def handle_admin_update_chat_tags(self, body_data):
+        admin_found = self._verify_admin_user(body_data)
+        if not admin_found:
+            return
+        import sqlite3
+        chat_id = str(body_data.get("id") or "").strip()
+        new_tags = str(body_data.get("tags") or "").strip()
+        if not chat_id:
+            self._send_json(400, {"ok": False, "error": "상담 ID가 필요합니다."})
+            return
+        db_path = self._get_live_db_path()
+        try:
+            conn = sqlite3.connect(str(db_path), timeout=15)
+            cur = conn.cursor()
+            row = cur.execute("SELECT tags, journey FROM userchat WHERE id = ?", (chat_id,)).fetchone()
+            if not row:
+                conn.close()
+                self._send_json(404, {"ok": False, "error": f"상담 ID({chat_id})를 찾을 수 없습니다."})
+                return
+            old_tags, old_journey = row[0] or "", row[1] or ""
+
+            # 첫 번째 태그 기준으로 tag_a, tag_b, tag_c, journey 동기화
+            first_tag = new_tags.split(",")[0].strip() if new_tags else ""
+            parts = [p.strip() for p in first_tag.split("/")] if first_tag else []
+            tag_a = parts[0] if len(parts) > 0 else ""
+            tag_b = parts[1] if len(parts) > 1 else ""
+            tag_c = parts[2] if len(parts) > 2 else ""
+            new_journey = old_journey
+            if first_tag:
+                try:
+                    tm = cur.execute("SELECT journey FROM tag_master WHERE full_tag = ? LIMIT 1", (first_tag,)).fetchone()
+                    if tm and tm[0]:
+                        new_journey = tm[0]
+                except Exception:
+                    pass
+
+            cur.execute(
+                "UPDATE userchat SET tags = ?, tag_a = ?, tag_b = ?, tag_c = ?, journey = ? WHERE id = ?",
+                (new_tags, tag_a, tag_b, tag_c, new_journey, chat_id)
+            )
+            conn.commit()
+            conn.close()
+
+            self._audit_admin_db(
+                admin_found,
+                "ADMIN_DB_UPDATE_TAG",
+                f"상담 태그 수정: {chat_id}",
+                f"기존: [{old_tags}] -> 변경: [{new_tags}]"
+            )
+            self._send_json(200, {
+                "ok": True,
+                "id": chat_id,
+                "old_tags": old_tags,
+                "new_tags": new_tags,
+                "journey": new_journey
+            })
+        except Exception as e:
+            self._send_json(500, {"ok": False, "error": f"태그 수정 오류: {e}"})
+
+    def handle_admin_delete_chat(self, body_data):
+        admin_found = self._verify_admin_user(body_data)
+        if not admin_found:
+            return
+        import sqlite3
+        chat_id = str(body_data.get("id") or "").strip()
+        if not chat_id:
+            self._send_json(400, {"ok": False, "error": "삭제할 상담 ID가 필요합니다."})
+            return
+        db_path = self._get_live_db_path()
+        try:
+            conn = sqlite3.connect(str(db_path), timeout=15)
+            cur = conn.cursor()
+            meta = cur.execute("SELECT name, tags, report_date FROM userchat WHERE id = ?", (chat_id,)).fetchone()
+            del_uc = cur.execute("DELETE FROM userchat WHERE id = ?", (chat_id,)).rowcount
+            del_desc = cur.execute("DELETE FROM userchat_description WHERE id = ?", (chat_id,)).rowcount
+            del_meet = cur.execute("DELETE FROM standard_meet WHERE user_chat_id = ?", (chat_id,)).rowcount
+            conn.commit()
+            conn.close()
+
+            meta_str = f"고객={meta[0] or ''}, 날짜={meta[2] or ''}, 태그={meta[1] or ''}" if meta else "기존 userchat 없음"
+            self._audit_admin_db(
+                admin_found,
+                "ADMIN_DB_DELETE_CHAT",
+                f"상담 영구 삭제: {chat_id}",
+                f"{meta_str} (userchat:{del_uc}, desc:{del_desc}, meet:{del_meet})"
+            )
+            self._send_json(200, {
+                "ok": True,
+                "id": chat_id,
+                "deleted": {"userchat": del_uc, "userchat_description": del_desc, "standard_meet": del_meet}
+            })
+        except Exception as e:
+            self._send_json(500, {"ok": False, "error": f"상담 삭제 오류: {e}"})
+
+    def handle_admin_sql_query(self, body_data):
+        admin_found = self._verify_admin_user(body_data)
+        if not admin_found:
+            return
+        import re
+        import sqlite3
+        raw_sql = str(body_data.get("sql") or "").strip()
+        if not raw_sql:
+            self._send_json(400, {"ok": False, "error": "실행할 SQL 쿼리를 입력해주세요."})
+            return
+
+        # 끝 세미콜론 제거 후 다중 구문(;) 차단 (문자열 리터럴 내부 제외)
+        sql = raw_sql.rstrip(";").strip()
+        stripped_quotes = re.sub(r"'([^']|'')*'", "''", sql)
+        if ";" in stripped_quotes:
+            self._send_json(400, {"ok": False, "error": "안전장치: 한 번에 하나의 SQL 문만 실행할 수 있습니다."})
+            return
+
+        # 선행 주석 제거 후 첫 키워드 추출
+        no_comments = re.sub(r"^\s*(--[^\n]*\n|/\*[\s\S]*?\*/\s*)+", "", sql).strip()
+        first_match = re.match(r"^([A-Za-z]+)", no_comments)
+        first_kw = first_match.group(1).upper() if first_match else ""
+
+        allowed_read = {"SELECT", "WITH", "PRAGMA", "EXPLAIN"}
+        allowed_write = {"UPDATE", "DELETE", "INSERT"}
+        forbidden_kw = {"DROP", "TRUNCATE", "ATTACH", "DETACH", "VACUUM", "ALTER", "REINDEX", "CREATE", "REPLACE"}
+
+        if first_kw in forbidden_kw or first_kw not in (allowed_read | allowed_write):
+            self._send_json(400, {
+                "ok": False,
+                "error": f"안전장치: '{first_kw or 'UNKNOWN'}' 구문은 허용되지 않습니다. (허용: SELECT, WITH, PRAGMA, EXPLAIN, UPDATE, DELETE, INSERT)"
+            })
+            return
+
+        # PRAGMA 쓰기 금지 (PRAGMA xxx = yyy 형태 차단)
+        if first_kw == "PRAGMA" and "=" in stripped_quotes:
+            self._send_json(400, {"ok": False, "error": "안전장치: PRAGMA 설정 변경은 허용되지 않습니다. 조회용 PRAGMA만 가능합니다."})
+            return
+
+        # UPDATE / DELETE 시 WHERE 절 필수 검증
+        if first_kw in {"UPDATE", "DELETE"}:
+            if not re.search(r"\bWHERE\b", stripped_quotes, flags=re.IGNORECASE):
+                self._send_json(400, {
+                    "ok": False,
+                    "error": f"안전장치: WHERE 조건이 없는 {first_kw} 문은 전체 데이터가 손상될 수 있어 차단되었습니다."
+                })
+                return
+
+        db_path = self._get_live_db_path()
+        try:
+            conn = sqlite3.connect(str(db_path), timeout=15)
+            cur = conn.cursor()
+            cur.execute(sql)
+            if first_kw in allowed_read:
+                columns = [desc[0] for desc in (cur.description or [])]
+                fetched = cur.fetchmany(201)
+                truncated = len(fetched) > 200
+                rows = [list(r) for r in fetched[:200]]
+                conn.close()
+                self._audit_admin_db(admin_found, "ADMIN_SQL_SELECT", f"SQL 조회 ({len(rows)}행)", sql[:400])
+                self._send_json(200, {
+                    "ok": True,
+                    "type": "select",
+                    "columns": columns,
+                    "rows": rows,
+                    "row_count": len(rows),
+                    "truncated": truncated
+                })
+            else:
+                affected = cur.rowcount
+                conn.commit()
+                conn.close()
+                self._audit_admin_db(admin_found, "ADMIN_SQL_WRITE", f"SQL {first_kw} ({affected}행 영향)", sql[:400])
+                self._send_json(200, {
+                    "ok": True,
+                    "type": "write",
+                    "command": first_kw,
+                    "rowcount": affected
+                })
+        except Exception as e:
+            self._send_json(400, {"ok": False, "error": f"SQL 실행 오류: {e}"})
+
+    def handle_admin_rebuild_dashboard(self, body_data):
+        admin_found = self._verify_admin_user(body_data)
+        if not admin_found:
+            return
+        if not sync_lock.acquire(blocking=False):
+            self._send_json(409, {"ok": False, "error": "현재 다른 데이터 동기화가 진행 중입니다. 잠시 후 다시 시도해주세요."})
+            return
+        try:
+            import gzip
+            import export_dashboard_data
+            importlib.reload(export_dashboard_data)
+            db_path = self._get_live_db_path()
+            export_dashboard_data.extract_dashboard_data(str(db_path), str(DASHBOARD_DIR))
+
+            for fname in ("data.js", "data.json"):
+                src = DASHBOARD_DIR / fname
+                if src.exists():
+                    with open(src, "rb") as f_in, gzip.open(str(src) + ".gz", "wb", compresslevel=6) as f_out:
+                        shutil.copyfileobj(f_in, f_out)
+            ensure_shared_permissions()
+
+            self._audit_admin_db(
+                admin_found,
+                "ADMIN_DB_REBUILD_DASHBOARD",
+                "대시보드 데이터 즉시 재추출",
+                f"DB({db_path.name}) -> data.js/data.json + .gz 갱신 완료"
+            )
+            self._send_json(200, {"ok": True, "message": "대시보드 데이터(data.js / data.json)가 최신 DB 기준으로 갱신되었습니다."})
+        except Exception as e:
+            self._send_json(500, {"ok": False, "error": f"대시보드 재추출 오류: {e}"})
+        finally:
+            sync_lock.release()
 
     def log_message(self, format, *args):
         # 표준 로깅

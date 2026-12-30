@@ -12123,6 +12123,16 @@ function init() {
         btnAdmins.classList.add("hidden");
       }
     }
+
+    // 8. 관리자 전용: DB · 상담 관리 및 SQL 콘솔 버튼 노출
+    const btnDbAdmin = document.getElementById("btnDbAdminModal");
+    if (btnDbAdmin) {
+      if (isAdmin) {
+        btnDbAdmin.classList.remove("hidden");
+      } else {
+        btnDbAdmin.classList.add("hidden");
+      }
+    }
   }
 
   let isDashboardInitialized = false;
@@ -13394,6 +13404,318 @@ function init() {
 
       if (adminEmpSearchInput) {
         adminEmpSearchInput.addEventListener("input", () => renderAdminEmpTable(cachedEmpList));
+      }
+    }
+
+    // ==========================================
+    // 관리자 전용 DB · 상담 관리 & SQL 콘솔 모달 핸들러
+    // ==========================================
+    const btnDbAdminModal = document.getElementById("btnDbAdminModal");
+    const dbAdminModal = document.getElementById("dbAdminModal");
+    const closeDbAdminModalBtn = document.getElementById("closeDbAdminModalBtn");
+    const closeDbAdminModalBtn2 = document.getElementById("closeDbAdminModalBtn2");
+    const btnDbRebuildDashboard = document.getElementById("btnDbRebuildDashboard");
+
+    const tabDbChats = document.getElementById("tabDbChats");
+    const tabDbSql = document.getElementById("tabDbSql");
+    const panelDbChats = document.getElementById("panelDbChats");
+    const panelDbSql = document.getElementById("panelDbSql");
+
+    const dbChatSearchInput = document.getElementById("dbChatSearchInput");
+    const btnDbChatSearch = document.getElementById("btnDbChatSearch");
+    const dbChatSearchStatus = document.getElementById("dbChatSearchStatus");
+    const dbChatTableBody = document.getElementById("dbChatTableBody");
+
+    const dbSqlInput = document.getElementById("dbSqlInput");
+    const btnDbSqlRun = document.getElementById("btnDbSqlRun");
+    const btnDbSqlClear = document.getElementById("btnDbSqlClear");
+    const dbSqlStatus = document.getElementById("dbSqlStatus");
+    const dbSqlResultWrap = document.getElementById("dbSqlResultWrap");
+
+    const escapeDbHtml = (v) => String(v == null ? "" : v)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+    function switchDbAdminTab(tab) {
+      if (!panelDbChats || !panelDbSql) return;
+      if (tab === "sql") {
+        panelDbChats.classList.add("hidden");
+        panelDbSql.classList.remove("hidden");
+        tabDbSql.className = "px-3.5 py-2 text-xs font-bold border-b-2 border-amber-600 text-amber-800 bg-amber-50/60 rounded-t-lg transition cursor-pointer";
+        tabDbChats.className = "px-3.5 py-2 text-xs font-semibold border-b-2 border-transparent text-zinc-500 hover:text-zinc-800 rounded-t-lg transition cursor-pointer";
+      } else {
+        panelDbSql.classList.add("hidden");
+        panelDbChats.classList.remove("hidden");
+        tabDbChats.className = "px-3.5 py-2 text-xs font-bold border-b-2 border-amber-600 text-amber-800 bg-amber-50/60 rounded-t-lg transition cursor-pointer";
+        tabDbSql.className = "px-3.5 py-2 text-xs font-semibold border-b-2 border-transparent text-zinc-500 hover:text-zinc-800 rounded-t-lg transition cursor-pointer";
+      }
+    }
+
+    async function searchDbChats(query) {
+      if (!dbChatTableBody) return;
+      dbChatTableBody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-zinc-400">DB에서 상담 내역을 조회 중...</td></tr>`;
+      if (dbChatSearchStatus) dbChatSearchStatus.textContent = "";
+      try {
+        const res = await fetch("/api/admin/search_chats", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ q: query || "", limit: 50, admin_user: window.getCurrentUser() })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          dbChatTableBody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-rose-500">${escapeDbHtml(data.error || "조회 실패")}</td></tr>`;
+          return;
+        }
+        const rows = data.rows || [];
+        if (dbChatSearchStatus) {
+          dbChatSearchStatus.textContent = `조회 결과 ${rows.length}건 (최대 50건)`;
+        }
+        if (rows.length === 0) {
+          dbChatTableBody.innerHTML = `<tr><td colspan="6" class="py-10 text-center text-zinc-400">일치하는 상담 데이터가 없습니다.</td></tr>`;
+          return;
+        }
+        dbChatTableBody.innerHTML = rows.map(r => {
+          const dt = r.report_date || (r.managedAt ? String(r.managedAt).slice(0, 10) : "-");
+          const wk = r.week ? `<div class="text-[10px] text-zinc-400">${escapeDbHtml(r.week)}</div>` : "";
+          const issueShort = r.customer_issue ? String(r.customer_issue).slice(0, 45) : "";
+          const prodLine = r.product_name ? `<div class="font-medium text-zinc-800">${escapeDbHtml(r.product_name)}</div>` : "";
+          const issueLine = issueShort ? `<div class="text-[10.5px] text-zinc-500 truncate max-w-[220px]" title="${escapeDbHtml(r.customer_issue)}">${escapeDbHtml(issueShort)}</div>` : "";
+          return `
+            <tr class="hover:bg-amber-50/30 transition" data-chat-id="${escapeDbHtml(r.id)}">
+              <td class="py-2 px-2.5 whitespace-nowrap text-zinc-700">${escapeDbHtml(dt)}${wk}</td>
+              <td class="py-2 px-2.5 font-mono text-[11px] text-zinc-600 whitespace-nowrap select-all">${escapeDbHtml(r.id)}</td>
+              <td class="py-2 px-2.5 whitespace-nowrap">
+                <div class="font-semibold text-zinc-800">${escapeDbHtml(r.name || "-")}</div>
+                <div class="text-[10px] text-zinc-400">${escapeDbHtml(r.mediumName || r.direction || "-")}</div>
+              </td>
+              <td class="py-2 px-2.5 max-w-[220px]">
+                <span class="db-chat-tag-text inline-block rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-800 break-all">${escapeDbHtml(r.tags || "(태그없음)")}</span>
+              </td>
+              <td class="py-2 px-2.5">${prodLine}${issueLine || (!prodLine ? '<span class="text-zinc-300">-</span>' : '')}</td>
+              <td class="py-2 px-2.5 text-center whitespace-nowrap">
+                <button type="button" class="btn-db-edit-tag px-2 py-1 rounded bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-[11px] font-semibold mr-1 cursor-pointer" data-id="${escapeDbHtml(r.id)}" data-tags="${escapeDbHtml(r.tags || "")}">태그수정</button>
+                <button type="button" class="btn-db-del-chat px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold cursor-pointer" data-id="${escapeDbHtml(r.id)}" data-name="${escapeDbHtml(r.name || "")}" data-tags="${escapeDbHtml(r.tags || "")}">영구삭제</button>
+              </td>
+            </tr>
+          `;
+        }).join("");
+
+        dbChatTableBody.querySelectorAll(".btn-db-edit-tag").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const id = btn.getAttribute("data-id");
+            const curTags = btn.getAttribute("data-tags") || "";
+            const nextTags = prompt(`[상담 ID: ${id}]\n수정할 태그를 입력하세요 (여러 개는 쉼표로 구분):`, curTags);
+            if (nextTags === null) return;
+            btn.disabled = true;
+            btn.textContent = "저장중...";
+            try {
+              const res = await fetch("/api/admin/update_chat_tags", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id, tags: nextTags.trim(), admin_user: window.getCurrentUser() })
+              });
+              const data = await res.json();
+              if (res.ok && data.ok) {
+                btn.setAttribute("data-tags", data.new_tags || "");
+                const row = btn.closest("tr");
+                const tagSpan = row ? row.querySelector(".db-chat-tag-text") : null;
+                if (tagSpan) tagSpan.textContent = data.new_tags || "(태그없음)";
+                showToast("✅ 태그가 수정되었습니다. [대시보드 즉시 반영]을 눌러 화면에 적용하세요.");
+              } else {
+                showToast("⚠️ " + (data.error || "태그 수정 실패"));
+              }
+            } catch (e) {
+              showToast("⚠️ 서버 통신 오류");
+            } finally {
+              btn.disabled = false;
+              btn.textContent = "태그수정";
+            }
+          });
+        });
+
+        dbChatTableBody.querySelectorAll(".btn-db-del-chat").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const id = btn.getAttribute("data-id");
+            const name = btn.getAttribute("data-name") || "-";
+            const tags = btn.getAttribute("data-tags") || "-";
+            if (!confirm(`⚠️ 정말 이 상담을 DB에서 영구 삭제하시겠습니까?\n\n- 상담 ID: ${id}\n- 고객명: ${name}\n- 태그: ${tags}\n\n삭제 후에는 복구할 수 없습니다.`)) {
+              return;
+            }
+            btn.disabled = true;
+            btn.textContent = "삭제중...";
+            try {
+              const res = await fetch("/api/admin/delete_chat", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id, admin_user: window.getCurrentUser() })
+              });
+              const data = await res.json();
+              if (res.ok && data.ok) {
+                const row = btn.closest("tr");
+                if (row) row.remove();
+                showToast(`🗑️ 상담(${id})이 영구 삭제되었습니다. [대시보드 즉시 반영]을 눌러 화면에 적용하세요.`);
+              } else {
+                showToast("⚠️ " + (data.error || "삭제 실패"));
+                btn.disabled = false;
+                btn.textContent = "영구삭제";
+              }
+            } catch (e) {
+              showToast("⚠️ 서버 통신 오류");
+              btn.disabled = false;
+              btn.textContent = "영구삭제";
+            }
+          });
+        });
+      } catch (e) {
+        dbChatTableBody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-rose-500">서버 연결 오류가 발생했습니다.</td></tr>`;
+      }
+    }
+
+    async function runAdminSqlQuery() {
+      if (!dbSqlInput || !dbSqlResultWrap) return;
+      const sql = dbSqlInput.value.trim();
+      if (!sql) {
+        showToast("실행할 SQL 쿼리를 입력해주세요.");
+        return;
+      }
+      const upperHead = sql.replace(/^(\s*--[^\n]*\n|\s*\/\*[\s\S]*?\*\/\s*)+/, "").trim().toUpperCase();
+      const isWrite = /^(UPDATE|DELETE|INSERT)\b/.test(upperHead);
+      if (isWrite) {
+        if (!confirm(`⚠️ DB 데이터를 변경하는 SQL을 실행합니다.\n\n${sql.slice(0, 300)}\n\n정말 실행하시겠습니까?`)) {
+          return;
+        }
+      }
+
+      if (btnDbSqlRun) {
+        btnDbSqlRun.disabled = true;
+        btnDbSqlRun.textContent = "실행 중...";
+      }
+      if (dbSqlStatus) dbSqlStatus.textContent = "쿼리 실행 중...";
+      try {
+        const res = await fetch("/api/admin/sql_query", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sql, admin_user: window.getCurrentUser() })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          if (dbSqlStatus) dbSqlStatus.textContent = "❌ 실행 실패";
+          dbSqlResultWrap.innerHTML = `<div class="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-mono text-xs whitespace-pre-wrap">${escapeDbHtml(data.error || "SQL 실행 실패")}</div>`;
+          return;
+        }
+        if (data.type === "select") {
+          const cols = data.columns || [];
+          const rows = data.rows || [];
+          const truncNote = data.truncated ? " (상위 200행만 표시)" : "";
+          if (dbSqlStatus) dbSqlStatus.textContent = `✅ 조회 완료: ${rows.length}행${truncNote}`;
+          if (rows.length === 0) {
+            dbSqlResultWrap.innerHTML = `<div class="py-8 text-center text-zinc-400">조회된 데이터가 없습니다. (0행)</div>`;
+          } else {
+            const thead = cols.map(c => `<th class="py-1.5 px-2.5 whitespace-nowrap bg-zinc-100 border-b border-zinc-200 text-left font-semibold text-zinc-700">${escapeDbHtml(c)}</th>`).join("");
+            const tbody = rows.map(r => {
+              const tds = r.map(v => `<td class="py-1.5 px-2.5 border-b border-zinc-100 max-w-[260px] truncate font-mono text-[11px] text-zinc-800" title="${escapeDbHtml(v)}">${escapeDbHtml(v === null ? "NULL" : v)}</td>`).join("");
+              return `<tr class="hover:bg-amber-50/40">${tds}</tr>`;
+            }).join("");
+            dbSqlResultWrap.innerHTML = `<table class="w-full border-collapse text-xs"><thead class="sticky top-0"><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table>`;
+          }
+        } else {
+          if (dbSqlStatus) dbSqlStatus.textContent = `✅ ${data.command} 완료 (${data.rowcount}행 영향)`;
+          dbSqlResultWrap.innerHTML = `<div class="p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">✅ ${escapeDbHtml(data.command)} 실행 완료 — 총 ${data.rowcount}행이 반영되었습니다.<div class="mt-1 font-normal text-emerald-700">우측 상단 [🔄 대시보드 즉시 반영] 버튼을 누르면 대시보드 화면에도 바로 적용됩니다.</div></div>`;
+        }
+      } catch (e) {
+        if (dbSqlStatus) dbSqlStatus.textContent = "❌ 통신 오류";
+        dbSqlResultWrap.innerHTML = `<div class="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">서버 통신 오류가 발생했습니다.</div>`;
+      } finally {
+        if (btnDbSqlRun) {
+          btnDbSqlRun.disabled = false;
+          btnDbSqlRun.textContent = "▶ SQL 실행 (Ctrl+Enter)";
+        }
+      }
+    }
+
+    if (btnDbAdminModal && dbAdminModal) {
+      btnDbAdminModal.addEventListener("click", () => {
+        dbAdminModal.classList.remove("hidden");
+        switchDbAdminTab("chats");
+        searchDbChats(dbChatSearchInput ? dbChatSearchInput.value.trim() : "");
+      });
+
+      const hideDbAdminModal = () => dbAdminModal.classList.add("hidden");
+      if (closeDbAdminModalBtn) closeDbAdminModalBtn.addEventListener("click", hideDbAdminModal);
+      if (closeDbAdminModalBtn2) closeDbAdminModalBtn2.addEventListener("click", hideDbAdminModal);
+      dbAdminModal.addEventListener("click", (e) => {
+        if (e.target === dbAdminModal) hideDbAdminModal();
+      });
+
+      if (tabDbChats) tabDbChats.addEventListener("click", () => switchDbAdminTab("chats"));
+      if (tabDbSql) tabDbSql.addEventListener("click", () => switchDbAdminTab("sql"));
+
+      if (btnDbChatSearch) {
+        btnDbChatSearch.addEventListener("click", () => searchDbChats(dbChatSearchInput ? dbChatSearchInput.value.trim() : ""));
+      }
+      if (dbChatSearchInput) {
+        dbChatSearchInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            searchDbChats(dbChatSearchInput.value.trim());
+          }
+        });
+      }
+
+      document.querySelectorAll(".db-sql-preset").forEach(btn => {
+        btn.addEventListener("click", () => {
+          if (dbSqlInput) {
+            dbSqlInput.value = btn.getAttribute("data-sql") || "";
+            dbSqlInput.focus();
+          }
+        });
+      });
+
+      if (btnDbSqlRun) btnDbSqlRun.addEventListener("click", runAdminSqlQuery);
+      if (btnDbSqlClear) {
+        btnDbSqlClear.addEventListener("click", () => {
+          if (dbSqlInput) dbSqlInput.value = "";
+          if (dbSqlStatus) dbSqlStatus.textContent = "";
+          if (dbSqlResultWrap) dbSqlResultWrap.innerHTML = `<div class="py-10 text-center text-zinc-400">쿼리를 실행하면 결과가 여기에 표로 표시됩니다. (조회 최대 200행)</div>`;
+        });
+      }
+      if (dbSqlInput) {
+        dbSqlInput.addEventListener("keydown", (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+            e.preventDefault();
+            runAdminSqlQuery();
+          }
+        });
+      }
+
+      if (btnDbRebuildDashboard) {
+        btnDbRebuildDashboard.addEventListener("click", async () => {
+          btnDbRebuildDashboard.disabled = true;
+          const origHtml = btnDbRebuildDashboard.innerHTML;
+          btnDbRebuildDashboard.innerHTML = "<span>⏳ 반영 중...</span>";
+          try {
+            const res = await fetch("/api/admin/rebuild_dashboard", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ admin_user: window.getCurrentUser() })
+            });
+            const data = await res.json();
+            if (res.ok && data.ok) {
+              showToast("✅ 대시보드 데이터 반영 완료! 화면을 새로고침합니다.");
+              setTimeout(() => location.reload(), 900);
+            } else {
+              showToast("⚠️ " + (data.error || "반영 실패"));
+              btnDbRebuildDashboard.disabled = false;
+              btnDbRebuildDashboard.innerHTML = origHtml;
+            }
+          } catch (e) {
+            showToast("⚠️ 서버 통신 오류");
+            btnDbRebuildDashboard.disabled = false;
+            btnDbRebuildDashboard.innerHTML = origHtml;
+          }
+        });
       }
     }
   }
